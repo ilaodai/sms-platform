@@ -29,6 +29,10 @@ services:
       - key: WEB_CONCURRENCY
         value: "1"
       # 数据库连接串：sync: false 表示值只在 Render 控制台填写，不写进公开仓库。
-      # 地址形如 postgresql://user:pass@ep-xxx.aws.neon.tech/neondb?sslmode=require
+      # 取值形如（Neon 直连域名，注意主机名里的 1 和 i 很容易看错）：
+      #   postgresql://user:pass@ep-xxx.c-7.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&hostaddr=<IPv4>
+      # 必须带 hostaddr：Render 免费实例能把域名解析出 IPv6，但网络没有 IPv6 出网路由，
+      # 会报 "Network is unreachable"；hostaddr 让 libpq 跳过 DNS 直接走 IPv4，
+      # 域名仍用于 TLS SNI（Neon 靠 SNI 路由到具体项目）。
       - key: DATABASE_URL
         sync: false
