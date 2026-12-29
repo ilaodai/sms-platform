@@ -14,3 +14,5 @@ __pycache__/
 deploy/backups/
 # 备份脚本默认输出目录（scripts/backup.sh / scripts/restore.sh）
 backup/
+# 用户上传的临时文件（截图等），不入库
+.uploads/

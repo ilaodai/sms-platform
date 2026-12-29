@@ -4,8 +4,8 @@
 # 选中该仓库即可自动读取本文件并创建服务。
 #
 # 说明：
-# 1. 免费套餐没有持久磁盘，容器重启/重新部署后 SQLite 数据会重置；
-#    应用启动时会自动建表并写入演示数据，因此同事随时能看到完整演示内容。
+# 1. 数据库使用外部免费 PostgreSQL（Neon），连接串通过环境变量注入，不进仓库。
+#    未注入时应用回落到容器内 SQLite（数据随重启重置）。
 # 2. Render 会注入 PORT 环境变量，镜像内已改为读取 $PORT（见 Dockerfile）。
 # 3. 免费实例闲置 15 分钟后休眠，之后首次访问需要冷启动（约 30-60 秒）。
 services:
@@ -28,3 +28,7 @@ services:
       # 免费实例内存有限，固定单进程；多进程需要 PostgreSQL 才安全
       - key: WEB_CONCURRENCY
         value: "1"
+      # 数据库连接串：sync: false 表示值只在 Render 控制台填写，不写进公开仓库。
+      # 地址形如 postgresql://user:pass@ep-xxx.aws.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
