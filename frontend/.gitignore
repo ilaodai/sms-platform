@@ -1,0 +1,8 @@
+# Playwright E2E 产物（用例运行时生成，不入库）
+frontend/test-results/
+frontend/playwright-report/
+frontend/e2e/.auth/
+
+# 性能采集脚本输出（node scripts/perf.mjs 生成）
+perf-report.json
+perf-*.json

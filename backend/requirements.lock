@@ -1,0 +1,30 @@
+# 运行时依赖锁定记录（pip freeze 核心包）
+# 生成时机：python-multipart 升级到 >=0.0.31 并跑通 pytest 19 项后冻结
+# 用途：记录本次验证通过的实际版本，便于回溯/复现；安装仍以 requirements.txt 为准
+# 注意：不同 Python 版本（3.12/3.13/3.14）下部分间接依赖版本会自动浮动
+fastapi==0.141.1
+starlette==1.3.1
+uvicorn==0.44.0
+uvloop==0.22.1
+httptools==0.8.0
+watchfiles==1.1.1
+websockets==15.0.1
+python-dotenv==1.2.2
+sqlalchemy==2.1.10
+pydantic==2.13.4
+annotated-types==0.7.0
+python-multipart==0.0.37
+openpyxl==3.1.5
+httpx==0.28.1
+httpcore==1.0.9
+h11==0.16.0
+pymysql==1.2.4
+alembic==1.19.1
+Mako==1.3.10
+MarkupSafe==3.0.3
+psycopg==3.3.10
+psycopg-binary==3.3.10
+anyio==4.16.0
+click==8.5.1
+idna==3.22
+certifi==2026.11.20

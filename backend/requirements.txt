@@ -1,0 +1,15 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+pydantic>=2.7
+# 修复 PYSEC-2026-1852/3036/3037/3038/3039/3040，必须 >=0.0.31（部分内网镜像源版本滞后，安装时指向官方源）
+python-multipart>=0.0.31
+openpyxl>=3.1
+httpx>=0.27
+# MySQL 驱动（DATABASE_URL=mysql+pymysql://...）
+pymysql>=1.1
+# 数据库迁移管理：新库 `alembic upgrade head` 建表，存量库 `alembic stamp head` 对齐版本
+alembic>=1.13
+# PostgreSQL 驱动（可选，仅在 DATABASE_URL=postgresql+psycopg://... 时需要）：
+# 选 psycopg3 的 binary 包，自带 libpq、无需本机编译，比 psycopg2-binary 更容易安装
+psycopg[binary]>=3.1

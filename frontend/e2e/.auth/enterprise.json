@@ -1,0 +1,14 @@
+{
+  "cookies": [],
+  "origins": [
+    {
+      "origin": "http://127.0.0.1:8000",
+      "localStorage": [
+        {
+          "name": "sms_token",
+          "value": "eyJ1aWQiOjIsInJvbGUiOiJlbnRlcnByaXNlIiwidmVyIjowLCJleHAiOjE3OTg2MjY5MTF9.Uv9lqQtYZTWG0KNyoJb5ZKCIKo00Zy_7GZ_Qx8fX49I"
+        }
+      ]
+    }
+  ]
+}

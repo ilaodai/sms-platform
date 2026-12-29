@@ -1,0 +1,16 @@
+node_modules/
+frontend/dist/
+# Playwright 测试产物（每次跑 e2e 自动生成）
+frontend/test-results/
+frontend/playwright-report/
+# 运行时数据目录：SQLite 库、导出文件、素材上传、备份快照、报表缓存，全部不入库
+backend/data/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.DS_Store
+.env
+deploy/backups/
+# 备份脚本默认输出目录（scripts/backup.sh / scripts/restore.sh）
+backup/
