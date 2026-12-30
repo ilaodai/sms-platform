@@ -1923,6 +1923,7 @@ export default {
       backToAdmin: '返回后台',
       fullscreen: '全屏',
       exitFullscreen: '退出全屏',
+      toggleTheme: '切换浅色/深色',
       metricEnterprises: '企业总数',
       metricEnterprisesFoot: '近 30 天新增 {n} 家',
       metricTodaySent: '今日发送量',

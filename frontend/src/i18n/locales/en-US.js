@@ -1907,6 +1907,7 @@ export default {
       backToAdmin: 'Back to console',
       fullscreen: 'Fullscreen',
       exitFullscreen: 'Exit fullscreen',
+      toggleTheme: 'Switch light/dark',
       metricEnterprises: 'Enterprises',
       metricEnterprisesFoot: '{n} added in 30 days',
       metricTodaySent: 'Sent today',

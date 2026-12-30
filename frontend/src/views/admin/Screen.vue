@@ -13,9 +13,67 @@ const loading = ref(false)
 const isFullscreen = ref(false)
 let timer = null
 
+// 大屏主题：默认浅色，记住上次选择（键名与全局 sms_theme 隔离，避免影响后台其他页面）
+const THEME_KEY = 'admin-screen-theme'
+
+function readTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+const theme = ref(readTheme())
+const isDark = computed(() => theme.value === 'dark')
+
+function toggleTheme() {
+  theme.value = isDark.value ? 'light' : 'dark'
+  try {
+    localStorage.setItem(THEME_KEY, theme.value)
+  } catch {
+    /* 隐私模式等存储不可用时仅本次生效 */
+  }
+}
+
 const overview = computed(() => data.value?.overview || {})
 const alerts = computed(() => data.value?.alerts || {})
 const channels = computed(() => data.value?.channels || [])
+
+// 图表配色随主题切换：深色保持原有配色，浅色加深文字与线条对比度
+const palette = computed(() =>
+  isDark.value
+    ? {
+        tooltipBg: 'rgba(9,17,32,0.92)',
+        tooltipBorder: 'rgba(99,102,241,0.4)',
+        tooltipText: '#e2e8f0',
+        legend: '#93a4bd',
+        axisLine: 'rgba(148,163,184,0.25)',
+        splitLine: 'rgba(148,163,184,0.12)',
+        axisLabel: '#7d8fab',
+        categoryLabel: '#b6c2d6',
+        primary: '#6366f1',
+        secondary: '#22d3ee',
+        areaFrom: 'rgba(99,102,241,0.42)',
+        areaTo: 'rgba(99,102,241,0.02)',
+        barLabel: '#c7d2fe'
+      }
+    : {
+        tooltipBg: 'rgba(255,255,255,0.96)',
+        tooltipBorder: 'rgba(79,70,229,0.35)',
+        tooltipText: '#1f2937',
+        legend: '#4b5563',
+        axisLine: '#e5e7eb',
+        splitLine: '#e5e7eb',
+        axisLabel: '#374151',
+        categoryLabel: '#374151',
+        primary: '#4f46e5',
+        secondary: '#0891b2',
+        areaFrom: 'rgba(79,70,229,0.3)',
+        areaTo: 'rgba(79,70,229,0.02)',
+        barLabel: '#4338ca'
+      }
+)
 
 const metrics = computed(() => [
   {
@@ -70,22 +128,23 @@ const metrics = computed(() => [
 
 const trendOption = computed(() => {
   const trend = data.value?.trend || []
+  const tone = palette.value
   return {
     grid: { left: 10, right: 20, top: 42, bottom: 6, containLabel: true },
-    tooltip: { trigger: 'axis', backgroundColor: 'rgba(9,17,32,0.92)', borderColor: 'rgba(99,102,241,0.4)', textStyle: { color: '#e2e8f0' } },
-    legend: { right: 0, top: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: '#93a4bd' } },
+    tooltip: { trigger: 'axis', backgroundColor: tone.tooltipBg, borderColor: tone.tooltipBorder, textStyle: { color: tone.tooltipText } },
+    legend: { right: 0, top: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: tone.legend } },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: trend.map((i) => i.date),
-      axisLine: { lineStyle: { color: 'rgba(148,163,184,0.25)' } },
+      axisLine: { lineStyle: { color: tone.axisLine } },
       axisTick: { show: false },
-      axisLabel: { color: '#7d8fab' }
+      axisLabel: { color: tone.axisLabel }
     },
     yAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)' } },
-      axisLabel: { color: '#7d8fab' }
+      splitLine: { lineStyle: { color: tone.splitLine } },
+      axisLabel: { color: tone.axisLabel }
     },
     series: [
       {
@@ -94,7 +153,7 @@ const trendOption = computed(() => {
         smooth: true,
         symbolSize: 6,
         data: trend.map((i) => i.total),
-        itemStyle: { color: '#6366f1' },
+        itemStyle: { color: tone.primary },
         lineStyle: { width: 2.5 },
         areaStyle: {
           color: {
@@ -104,8 +163,8 @@ const trendOption = computed(() => {
             x2: 0,
             y2: 1,
             colorStops: [
-              { offset: 0, color: 'rgba(99,102,241,0.42)' },
-              { offset: 1, color: 'rgba(99,102,241,0.02)' }
+              { offset: 0, color: tone.areaFrom },
+              { offset: 1, color: tone.areaTo }
             ]
           }
         }
@@ -116,7 +175,7 @@ const trendOption = computed(() => {
         smooth: true,
         symbolSize: 5,
         data: trend.map((i) => i.success),
-        itemStyle: { color: '#22d3ee' },
+        itemStyle: { color: tone.secondary },
         lineStyle: { width: 2, type: 'dashed' }
       }
     ]
@@ -125,20 +184,21 @@ const trendOption = computed(() => {
 
 const topOption = computed(() => {
   const rows = [...(data.value?.top_enterprises || [])].reverse()
+  const tone = palette.value
   return {
     grid: { left: 10, right: 40, top: 12, bottom: 6, containLabel: true },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, backgroundColor: 'rgba(9,17,32,0.92)', borderColor: 'rgba(99,102,241,0.4)', textStyle: { color: '#e2e8f0' } },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, backgroundColor: tone.tooltipBg, borderColor: tone.tooltipBorder, textStyle: { color: tone.tooltipText } },
     xAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)' } },
-      axisLabel: { color: '#7d8fab' }
+      splitLine: { lineStyle: { color: tone.splitLine } },
+      axisLabel: { color: tone.axisLabel }
     },
     yAxis: {
       type: 'category',
       data: rows.map((i) => i.name),
-      axisLine: { lineStyle: { color: 'rgba(148,163,184,0.25)' } },
+      axisLine: { lineStyle: { color: tone.axisLine } },
       axisTick: { show: false },
-      axisLabel: { color: '#b6c2d6', width: 120, overflow: 'truncate' }
+      axisLabel: { color: tone.categoryLabel, width: 120, overflow: 'truncate' }
     },
     series: [
       {
@@ -160,7 +220,7 @@ const topOption = computed(() => {
             ]
           }
         },
-        label: { show: true, position: 'right', color: '#c7d2fe', fontSize: 11 }
+        label: { show: true, position: 'right', color: tone.barLabel, fontSize: 11 }
       }
     ]
   }
@@ -218,7 +278,7 @@ onUnmounted(() => {
 
 <template>
   <!-- 运营大屏全屏展示，单独声明主内容地标 -->
-  <div class="screen" role="main">
+  <div class="screen" :class="isDark ? 'theme-dark' : 'theme-light'" role="main">
     <!-- 页头位于主内容地标内部，这里用普通容器避免出现嵌套的 banner 地标 -->
     <div class="screen-head">
       <div class="title-block">
@@ -233,6 +293,19 @@ onUnmounted(() => {
         <el-button plain size="small" :loading="loading" @click="load()">
           <el-icon style="margin-right: 4px"><Refresh /></el-icon>{{ t('common.refresh') }}
         </el-button>
+        <el-tooltip :content="t('admin.screen.toggleTheme')" placement="bottom">
+          <el-button
+            class="theme-toggle"
+            plain
+            circle
+            size="small"
+            :aria-label="t('admin.screen.toggleTheme')"
+            :aria-pressed="isDark"
+            @click="toggleTheme"
+          >
+            <el-icon><Moon v-if="!isDark" /><Sunny v-else /></el-icon>
+          </el-button>
+        </el-tooltip>
         <el-button type="primary" size="small" @click="toggleFullscreen">
           <el-icon style="margin-right: 4px"><FullScreen /></el-icon>{{ isFullscreen ? t('admin.screen.exitFullscreen') : t('admin.screen.fullscreen') }}
         </el-button>
@@ -317,11 +390,62 @@ onUnmounted(() => {
   min-height: 100vh;
   overflow-y: auto;
   padding: 20px 24px 26px;
-  color: #e2e8f0;
-  background:
+  color: var(--screen-text);
+  background: var(--screen-bg);
+}
+
+/* 深色主题：配色与改造前保持一致 */
+.screen.theme-dark {
+  --screen-bg:
     radial-gradient(1100px 520px at 12% -10%, rgba(79, 70, 229, 0.28), transparent 60%),
     radial-gradient(900px 480px at 92% 0%, rgba(34, 211, 238, 0.16), transparent 62%),
     #070d1a;
+  --screen-card: rgba(15, 23, 42, 0.55);
+  --screen-card-border: rgba(99, 102, 241, 0.18);
+  --screen-tile: rgba(148, 163, 184, 0.07);
+  --screen-tile-border: rgba(148, 163, 184, 0.16);
+  --screen-text: #e2e8f0;
+  --screen-strong: #f1f5f9;
+  --screen-sub: #8fa1bd;
+  --screen-faint: #6f819e;
+  --screen-border: rgba(148, 163, 184, 0.16);
+  --screen-track: rgba(148, 163, 184, 0.16);
+  --screen-chip-text: #9dbcff;
+  --screen-chip-border: rgba(129, 140, 248, 0.45);
+  --screen-level-border: rgba(148, 163, 184, 0.3);
+  --screen-warn: #fbbf24;
+  --screen-warn-border: rgba(251, 191, 36, 0.45);
+  --screen-danger: #fb7185;
+  --screen-danger-border: rgba(251, 113, 133, 0.5);
+  --screen-title-from: #c7d2fe;
+  --screen-title-to: #22d3ee;
+}
+
+/* 浅色主题：白底深字，卡片实心白 + 浅灰描边 */
+.screen.theme-light {
+  --screen-bg:
+    radial-gradient(1100px 520px at 12% -10%, rgba(79, 70, 229, 0.1), transparent 60%),
+    radial-gradient(900px 480px at 92% 0%, rgba(34, 211, 238, 0.1), transparent 62%),
+    #f5f7fb;
+  --screen-card: #ffffff;
+  --screen-card-border: #e5e7eb;
+  --screen-tile: #ffffff;
+  --screen-tile-border: #e5e7eb;
+  --screen-text: #1f2937;
+  --screen-strong: #0f172a;
+  --screen-sub: #4b5563;
+  --screen-faint: #6b7280;
+  --screen-border: #e5e7eb;
+  --screen-track: #eef1f6;
+  --screen-chip-text: #1d4ed8;
+  --screen-chip-border: rgba(29, 78, 216, 0.35);
+  --screen-level-border: #d1d5db;
+  --screen-warn: #b45309;
+  --screen-warn-border: rgba(180, 83, 9, 0.35);
+  --screen-danger: #be123c;
+  --screen-danger-border: rgba(190, 18, 60, 0.35);
+  --screen-title-from: #4338ca;
+  --screen-title-to: #0e7490;
 }
 
 .screen-head {
@@ -337,7 +461,7 @@ onUnmounted(() => {
   margin: 0;
   font-size: 24px;
   letter-spacing: 2px;
-  background: linear-gradient(90deg, #c7d2fe, #22d3ee);
+  background: linear-gradient(90deg, var(--screen-title-from), var(--screen-title-to));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -346,7 +470,7 @@ onUnmounted(() => {
 .title-block p {
   margin: 6px 0 0;
   font-size: 12.5px;
-  color: #7d8fab;
+  color: var(--screen-faint);
   letter-spacing: 0.6px;
 }
 
@@ -359,7 +483,7 @@ onUnmounted(() => {
 
 .updated {
   font-size: 12.5px;
-  color: #8fa1bd;
+  color: var(--screen-sub);
   font-variant-numeric: tabular-nums;
 }
 
@@ -374,8 +498,8 @@ onUnmounted(() => {
   position: relative;
   padding: 14px 16px 15px;
   border-radius: 14px;
-  background: rgba(148, 163, 184, 0.07);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: var(--screen-tile);
+  border: 1px solid var(--screen-tile-border);
   overflow: hidden;
 }
 
@@ -408,14 +532,14 @@ onUnmounted(() => {
 
 .metric-label {
   font-size: 12.5px;
-  color: #8fa1bd;
+  color: var(--screen-sub);
 }
 
 .metric-value {
   margin-top: 8px;
   font-size: 27px;
   font-weight: 700;
-  color: #f1f5f9;
+  color: var(--screen-strong);
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
@@ -423,14 +547,14 @@ onUnmounted(() => {
 .metric-value small {
   font-size: 12px;
   font-weight: 400;
-  color: #8fa1bd;
+  color: var(--screen-sub);
   margin-left: 4px;
 }
 
 .metric-foot {
   margin-top: 6px;
   font-size: 11.5px;
-  color: #6f819e;
+  color: var(--screen-faint);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -448,8 +572,8 @@ onUnmounted(() => {
   flex-direction: column;
   padding: 14px 16px 16px;
   border-radius: 14px;
-  background: rgba(15, 23, 42, 0.55);
-  border: 1px solid rgba(99, 102, 241, 0.18);
+  background: var(--screen-card);
+  border: 1px solid var(--screen-card-border);
   min-height: 0;
 }
 
@@ -463,13 +587,13 @@ onUnmounted(() => {
 .panel-head h2 {
   margin: 0;
   font-size: 14.5px;
-  color: #e2e8f0;
+  color: var(--screen-text);
   letter-spacing: 0.4px;
 }
 
 .panel-head .sub {
   font-size: 11.5px;
-  color: #6f819e;
+  color: var(--screen-faint);
 }
 
 .chart-body {
@@ -495,8 +619,8 @@ onUnmounted(() => {
 .channel-card {
   padding: 10px 12px 12px;
   border-radius: 11px;
-  background: rgba(148, 163, 184, 0.06);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: var(--screen-tile);
+  border: 1px solid var(--screen-tile-border);
 }
 
 .channel-top {
@@ -504,7 +628,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #e2e8f0;
+  color: var(--screen-text);
 }
 
 .channel-top b {
@@ -533,14 +657,14 @@ onUnmounted(() => {
 
 .channel-status {
   font-size: 11.5px;
-  color: #8fa1bd;
+  color: var(--screen-sub);
 }
 
 .chip {
   margin-left: auto;
   font-size: 10.5px;
-  color: var(--chip-blue-text);
-  border: 1px solid rgba(129, 140, 248, 0.45);
+  color: var(--screen-chip-text);
+  border: 1px solid var(--screen-chip-border);
   border-radius: 6px;
   padding: 1px 6px;
 }
@@ -548,7 +672,7 @@ onUnmounted(() => {
 .channel-meta {
   margin-top: 5px;
   font-size: 11.5px;
-  color: #6f819e;
+  color: var(--screen-faint);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -559,11 +683,11 @@ onUnmounted(() => {
   justify-content: space-between;
   margin-top: 8px;
   font-size: 11.5px;
-  color: #8fa1bd;
+  color: var(--screen-sub);
 }
 
 .channel-nums b {
-  color: #f1f5f9;
+  color: var(--screen-strong);
   font-size: 12.5px;
 }
 
@@ -571,7 +695,7 @@ onUnmounted(() => {
   margin-top: 7px;
   height: 5px;
   border-radius: 4px;
-  background: rgba(148, 163, 184, 0.16);
+  background: var(--screen-track);
   overflow: hidden;
 }
 
@@ -592,7 +716,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   padding: 9px 0;
-  border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+  border-bottom: 1px dashed var(--screen-border);
   font-size: 12.5px;
 }
 
@@ -605,18 +729,18 @@ onUnmounted(() => {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  color: #8fa1bd;
+  border: 1px solid var(--screen-level-border);
+  color: var(--screen-sub);
 }
 
 .level.warning {
-  color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.45);
+  color: var(--screen-warn);
+  border-color: var(--screen-warn-border);
 }
 
 .level.critical {
-  color: #fb7185;
-  border-color: rgba(251, 113, 133, 0.5);
+  color: var(--screen-danger);
+  border-color: var(--screen-danger-border);
 }
 
 .alert-title {
@@ -624,13 +748,13 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #d7e0ee;
+  color: var(--screen-text);
 }
 
 .alert-time {
   flex: 0 0 auto;
   font-size: 11px;
-  color: #6f819e;
+  color: var(--screen-faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -640,7 +764,7 @@ onUnmounted(() => {
   place-items: center;
   min-height: 120px;
   font-size: 12.5px;
-  color: #6f819e;
+  color: var(--screen-faint);
 }
 
 @media (max-width: 1400px) {
