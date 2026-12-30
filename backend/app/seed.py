@@ -1,9 +1,12 @@
+import logging
 import random
+import secrets
 from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .config import ADMIN_PASSWORD, DEMO_PASSWORD, IS_PRODUCTION
 from .db import now
 from .models import (
     Campaign,
@@ -24,8 +27,20 @@ from .models import (
     Transaction,
     User,
 )
-from .security import hash_password
+from .security import hash_password, verify_password
 from .services.notify_templates import DEFAULT_TEMPLATES
+
+logger = logging.getLogger("sms.seed")
+
+# 内置默认口令：仅 dev 环境（以及未注入环境变量时）使用，回归测试直接依赖这两个值
+DEFAULT_ADMIN_PASSWORD = "admin123"
+DEFAULT_DEMO_PASSWORD = "demo123"
+# 其余演示企业账号的默认口令（用户名 -> 默认口令）
+DEFAULT_ACCOUNT_PASSWORDS = {"lanhai": "lanhai123", "yuexiang": "yx123456"}
+# DEMO_PASSWORD 配置后统一作用于这些演示企业账号
+DEMO_ACCOUNTS = ("demo", "demo_staff", "lanhai", "yuexiang")
+# 随机口令字符集：字母+数字，剔除 0/O/1/l/I 等肉眼易混淆字符
+PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
 
 NAMES = [
     "王伟", "李娜", "张敏", "刘洋", "陈静", "杨帆", "赵磊", "黄丽", "周涛", "吴倩",
@@ -37,13 +52,57 @@ CITIES = ["北京", "上海", "杭州", "深圳", "成都", "武汉", "南京", 
 INDUSTRIES = ["零售电商", "教育培训", "餐饮连锁", "美业门店", "地产中介", "汽车服务"]
 
 
+def random_password(length: int = 16) -> str:
+    """生成 16 位随机初始口令（字母+数字），仅用于生产环境未注入初始口令时。"""
+    return "".join(secrets.choice(PASSWORD_ALPHABET) for _ in range(length))
+
+
+def initial_admin_password() -> str:
+    """admin 的初始口令：环境变量优先；生产环境未配置时随机生成并打到启动日志；dev 用内置默认口令。"""
+    if ADMIN_PASSWORD:
+        return ADMIN_PASSWORD
+    if IS_PRODUCTION:
+        password = random_password()
+        logger.warning(
+            "【安全提示】未配置 ADMIN_PASSWORD，已为平台超管 admin 生成随机初始口令：%s "
+            "—— 请查看本行日志后立即登录并修改密码；如需固定初始口令，请通过环境变量 ADMIN_PASSWORD 注入。",
+            password,
+        )
+        return password
+    return DEFAULT_ADMIN_PASSWORD
+
+
+def initial_demo_password() -> str:
+    """演示企业账号的初始口令；返回空串表示沿用各账号的内置默认口令（仅 dev 环境）。"""
+    if DEMO_PASSWORD:
+        return DEMO_PASSWORD
+    if IS_PRODUCTION:
+        password = random_password()
+        logger.warning(
+            "【安全提示】未配置 DEMO_PASSWORD，已为演示企业账号（%s）生成随机初始口令：%s "
+            "—— 仅演示环境需要这些账号，正式上线请勿保留演示数据。",
+            "、".join(DEMO_ACCOUNTS),
+            password,
+        )
+        return password
+    return ""
+
+
 def seed(db: Session) -> None:
     if db.scalar(select(Enterprise).limit(1)):
         return
 
+    admin_password = initial_admin_password()
+    # 空串说明是 dev 环境且未配置 DEMO_PASSWORD，各演示账号沿用各自的内置默认口令
+    demo_password = initial_demo_password()
+    account_passwords = {
+        username: demo_password or DEFAULT_ACCOUNT_PASSWORDS.get(username, DEFAULT_DEMO_PASSWORD)
+        for username in DEMO_ACCOUNTS
+    }
+
     admin = User(
         username="admin",
-        password_hash=hash_password("admin123"),
+        password_hash=hash_password(admin_password),
         name="平台运营",
         phone="13800000000",
         role="admin",
@@ -102,7 +161,7 @@ def seed(db: Session) -> None:
         [
             User(
                 username="demo",
-                password_hash=hash_password("demo123"),
+                password_hash=hash_password(account_passwords["demo"]),
                 name="李经理",
                 phone="13900001111",
                 role="enterprise",
@@ -111,7 +170,7 @@ def seed(db: Session) -> None:
             ),
             User(
                 username="demo_staff",
-                password_hash=hash_password("demo123"),
+                password_hash=hash_password(account_passwords["demo_staff"]),
                 name="运营专员小陈",
                 phone="13900001112",
                 role="enterprise",
@@ -120,7 +179,7 @@ def seed(db: Session) -> None:
             ),
             User(
                 username="lanhai",
-                password_hash=hash_password("lanhai123"),
+                password_hash=hash_password(account_passwords["lanhai"]),
                 name="周老师",
                 phone="13700002222",
                 role="enterprise",
@@ -129,7 +188,7 @@ def seed(db: Session) -> None:
             ),
             User(
                 username="yuexiang",
-                password_hash=hash_password("yx123456"),
+                password_hash=hash_password(account_passwords["yuexiang"]),
                 name="吴店长",
                 phone="13600003333",
                 role="enterprise",
@@ -516,7 +575,38 @@ def seed_notify_templates(db: Session) -> None:
     db.commit()
 
 
+def apply_password_overrides(db: Session) -> None:
+    """启动时把环境变量里的初始口令同步到「仍在使用内置默认口令」的账号。
+
+    只在库里存的密码仍等于默认口令时才覆盖：用户自己改过的密码不会被每次启动重置；
+    两个变量都未配置（dev 环境与回归测试的常态）时不产生任何改动。
+    """
+    targets: list[tuple[str, str, str]] = []
+    if ADMIN_PASSWORD:
+        targets.append(("admin", DEFAULT_ADMIN_PASSWORD, ADMIN_PASSWORD))
+    if DEMO_PASSWORD:
+        targets += [
+            (username, DEFAULT_ACCOUNT_PASSWORDS.get(username, DEFAULT_DEMO_PASSWORD), DEMO_PASSWORD)
+            for username in DEMO_ACCOUNTS
+        ]
+
+    changed = False
+    for username, default_password, new_password in targets:
+        user = db.scalar(select(User).where(User.username == username))
+        if not user or not verify_password(default_password, user.password_hash):
+            continue
+        user.password_hash = hash_password(new_password)
+        # 口令变更后旧登录态立即失效
+        user.token_version = (user.token_version or 0) + 1
+        changed = True
+        logger.warning("【安全提示】账号 %s 仍在使用默认口令，已按环境变量覆盖为新口令", username)
+    if changed:
+        db.commit()
+
+
 def seed_if_empty(db: Session) -> None:
     seed(db)
     seed_packages(db)
     seed_notify_templates(db)
+    # 种子完成后统一处理"存量库仍是默认口令"的情况
+    apply_password_overrides(db)

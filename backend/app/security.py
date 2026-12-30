@@ -24,6 +24,29 @@ def verify_password(password: str, hashed: str) -> bool:
     return hmac.compare_digest(calc, digest)
 
 
+# 常见弱口令黑名单：用户自助设置密码（注册、改密、新建子账号/管理员）时直接拒绝。
+# 只作用于接口层的校验函数，种子数据与测试夹具直接写库不受影响。
+WEAK_PASSWORDS = frozenset(
+    {
+        "12345678",
+        "123456789",
+        "1234567890",
+        "password",
+        "password1",
+        "password123",
+        "admin123",
+        "admin888",
+        "demo123",
+        "11111111",
+        "00000000",
+        "abc12345",
+        "qwerty123",
+        "a1234567",
+        "sms123456",
+    }
+)
+
+
 def validate_password(password: str) -> str | None:
     """校验密码强度，通过返回 None，否则返回错误提示。"""
     if len(password or "") < 8:
@@ -32,6 +55,8 @@ def validate_password(password: str) -> str | None:
         return "密码需同时包含字母和数字"
     if not any(ch.isalpha() for ch in password):
         return "密码需同时包含字母和数字"
+    if (password or "").strip().lower() in WEAK_PASSWORDS:
+        return "密码过于简单，属于常见弱口令，请更换更复杂的密码"
     return None
 
 

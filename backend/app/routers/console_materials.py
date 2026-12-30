@@ -22,7 +22,8 @@ from ..utils import paginate
 router = APIRouter(prefix="/api/console", tags=["企业-素材库"])
 
 MATERIAL_DIR = BASE_DIR / "data" / "materials"
-MAX_IMAGE_BYTES = 2 * 1024 * 1024
+# 图片素材体积上限：5MB，超出直接拒绝，避免占用磁盘与内存
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 # 仅允许图片类素材，扩展名与 Content-Type 双向兜底
 EXT_BY_CONTENT_TYPE = {
     "image/jpeg": "jpg",
@@ -38,6 +39,22 @@ MEDIA_BY_EXT = {
     "webp": "image/webp",
 }
 TYPE_LABELS = {"text": "文案", "link": "链接", "image": "图片"}
+
+
+def detect_image_ext(data: bytes) -> str:
+    """按文件头 magic bytes 识别真实图片类型，返回扩展名；无法识别返回空串。
+
+    WEBP 是 RIFF 容器，需同时校验第 0-4 字节 "RIFF" 与第 8-12 字节 "WEBP"。
+    """
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return ""
 
 
 def material_dict(item: Material) -> dict:
@@ -162,11 +179,19 @@ async def create_image_material(
     if ext not in ALLOWED_EXTS:
         raise HTTPException(status_code=400, detail="仅支持 jpg、png、gif、webp 格式的图片")
 
-    data = await file.read()
+    # 多读 1 字节用于判断是否超限，避免把超大文件整块读进内存
+    data = await file.read(MAX_IMAGE_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="上传文件为空")
     if len(data) > MAX_IMAGE_BYTES:
-        raise HTTPException(status_code=400, detail="图片不能超过 2MB")
+        raise HTTPException(status_code=400, detail="图片不能超过 5MB")
+
+    # 文件头校验：真实类型必须与扩展名一致，防止改扩展名上传非图片内容
+    real_ext = detect_image_ext(data)
+    if not real_ext:
+        raise HTTPException(status_code=400, detail="文件内容不是有效的 png、jpg、gif 或 webp 图片")
+    if real_ext != ext:
+        raise HTTPException(status_code=400, detail="文件内容与扩展名不符，请重新选择正确的图片")
 
     # 企业目录隔离：同一企业的图片统一落在 data/materials/{enterprise_id}/ 下
     folder = MATERIAL_DIR / str(enterprise.id)

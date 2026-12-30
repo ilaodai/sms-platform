@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 import os
@@ -16,8 +17,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request as ASGIRequest
 
-from .config import APP_NAME, BASE_DIR
+from .config import APP_NAME, BASE_DIR, CORS_ORIGINS, IS_PRODUCTION, METRICS_TOKEN
 from .db import SessionLocal, get_db, init_db
+from .deps import bearer, get_current_user
 from .routers import (
     auth,
     admin_audits,
@@ -89,12 +91,21 @@ async def lifespan(app: FastAPI):
     await sms_engine.stop()
 
 
-app = FastAPI(title=APP_NAME, version="1.0.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+# 生产环境不再对外暴露接口文档与 OpenAPI 描述，避免向未认证访问者泄露完整接口面
+DOCS_KWARGS = (
+    {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    if IS_PRODUCTION
+    else {"docs_url": "/api/docs", "openapi_url": "/api/openapi.json"}
+)
 
+app = FastAPI(title=APP_NAME, version="1.0.0", lifespan=lifespan, **DOCS_KWARGS)
+
+# 跨域收紧：只放行 CORS_ORIGINS 里显式登记的来源（留空即只允许同源），不再使用通配符；
+# 不使用 Cookie 凭证（令牌走 Authorization 头），因此 allow_credentials 关闭。
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -348,8 +359,34 @@ def health():
     return {"status": "ok", "service": APP_NAME}
 
 
+METRICS_AUTH_ERROR = "指标接口需要鉴权：请携带平台管理员令牌，或配置 METRICS_TOKEN 后使用 X-Metrics-Token 请求头"
+
+
+def require_metrics_access(
+    request: ASGIRequest,
+    credentials=Depends(bearer),
+    db: Session = Depends(get_db),
+) -> None:
+    """指标出口鉴权：X-Metrics-Token 与平台管理员令牌满足其一即可。
+
+    METRICS_TOKEN 为空时采集器令牌通道关闭；两种方式都不满足统一返回 401，
+    不区分"没带令牌"与"令牌无效"，避免给爆破者额外信息。
+    """
+    access_token = (request.headers.get("X-Metrics-Token") or "").strip()
+    if METRICS_TOKEN and access_token and hmac.compare_digest(
+        access_token.encode(), METRICS_TOKEN.encode()
+    ):
+        return
+    try:
+        user = get_current_user(request, credentials, db)
+    except HTTPException as exc:
+        raise HTTPException(status_code=401, detail=METRICS_AUTH_ERROR) from exc
+    if user.role != "admin":
+        raise HTTPException(status_code=401, detail=METRICS_AUTH_ERROR)
+
+
 @app.get("/api/metrics")
-def metrics(db: Session = Depends(get_db)):
+def metrics(db: Session = Depends(get_db), _: None = Depends(require_metrics_access)):
     """对外指标出口：Prometheus 文本格式，仅暴露聚合指标与业务队列口径。"""
     counters, durations = observability.metrics.snapshot()
     gauges = observability.business_gauges(db)

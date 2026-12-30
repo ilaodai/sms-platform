@@ -13,6 +13,7 @@
 import hashlib
 import hmac
 import logging
+import re
 import time
 from collections import deque
 from datetime import datetime
@@ -35,6 +36,18 @@ FIELD_SEP = "\x1f"
 MAX_RETRY = 3
 # 断链时返回的上下文行数
 CONTEXT_SIZE = 5
+# 11 位手机号：前后不能紧邻其它数字，避免误伤订单号、编号等更长数字串
+PHONE_PATTERN = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
+
+
+def mask_phone(text: str) -> str:
+    """把文本里的手机号按 138****1234 形式打码（保留前 3 位与后 4 位）。
+
+    在入库前调用：哈希基于脱敏后的内容计算，因此不影响哈希链校验。
+    """
+    if not text:
+        return text
+    return PHONE_PATTERN.sub(lambda match: f"{match.group(0)[:3]}****{match.group(0)[7:]}", text)
 
 
 def _time_text(value) -> str:
@@ -97,6 +110,8 @@ def append(
 
     取链尾 entry_hash 作为 prev_hash，插入取得主键后重算 entry_hash 回写；
     并发写冲突时用 SAVEPOINT 重试，失败不污染调用方事务中的其它改动。
+
+    detail 里的手机号在入库前先脱敏，因此参与哈希的就是脱敏后的内容，链校验不受影响。
     """
     created_at = created_at or now()
     for attempt in range(1, MAX_RETRY + 1):
@@ -109,7 +124,7 @@ def append(
                     enterprise_id=enterprise_id,
                     action=action or "",
                     target=target or "",
-                    detail=detail or "",
+                    detail=mask_phone(detail or ""),
                     ip=ip or "",
                     prev_hash=prev_hash,
                     created_at=created_at,

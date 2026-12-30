@@ -19,9 +19,25 @@ services:
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
+      # 运行环境：production 启用生产级安全校验（弱密钥拒绝启动、关闭 /api/docs 与 openapi.json、
+      # 演示口令未注入时随机生成并打印到启动日志）
+      - key: APP_ENV
+        value: production
       # 会话签名密钥：由 Render 自动生成随机值，不要在代码里固定
       - key: SECRET_KEY
         generateValue: true
+      # 平台超管 admin 的初始口令：由 Render 自动生成随机值，
+      # 部署完成后到控制台 Environment 页签查看该变量的实际取值并据此登录（登录后请立即改密）
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      # 演示企业账号（demo / demo_staff / lanhai / yuexiang）的初始口令。
+      # 注意：这是刻意的演示口令，仅用于演示环境；正式上线请删除该变量，
+      # 生产环境下未配置时会自动生成随机口令并打印到启动日志。
+      - key: DEMO_PASSWORD
+        value: demo123
+      # 以下两项按需在 Render 控制台 Environment 页签手动配置，不写进本 blueprint：
+      #   CORS_ORIGINS   前后端分域部署时填写允许访问的前端来源，逗号分隔（留空=只允许同源）
+      #   METRICS_TOKEN  指标采集令牌，配置后采集器可用请求头 X-Metrics-Token 免登录拉取 /api/metrics
       # 业务按东八区统计账单与定时任务
       - key: TZ
         value: Asia/Shanghai
