@@ -1,10 +1,12 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { clearImpersonation, impToken } from './utils/impersonation'
 
 const http = axios.create({ baseURL: '/api', timeout: 40000 })
 
 http.interceptors.request.use((config) => {
-  const token = localStorage.getItem('sms_token')
+  // 代登录标签页优先使用 sessionStorage 里的代登录令牌，绝不读写 localStorage 的管理员令牌
+  const token = impToken() || localStorage.getItem('sms_token')
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
@@ -18,10 +20,15 @@ http.interceptors.response.use(
     const detail = error.response?.data?.detail
     const message = typeof detail === 'string' ? detail : detail?.[0]?.msg || error.message
     if (status === 401) {
-      localStorage.removeItem('sms_token')
-      localStorage.removeItem('sms_user')
-      localStorage.removeItem('sms_permissions')
-      localStorage.removeItem('sms_enterprise')
+      if (impToken()) {
+        // 代登录失效只清理本标签页的代登录态，管理员在 localStorage 的登录保持不动
+        clearImpersonation()
+      } else {
+        localStorage.removeItem('sms_token')
+        localStorage.removeItem('sms_user')
+        localStorage.removeItem('sms_permissions')
+        localStorage.removeItem('sms_enterprise')
+      }
       if (!redirecting && !location.pathname.startsWith('/login')) {
         redirecting = true
         location.href = '/login'

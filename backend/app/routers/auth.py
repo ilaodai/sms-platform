@@ -8,18 +8,20 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..db import get_db, now
-from ..deps import get_current_user, log, permissions_for
-from ..models import Enterprise, SmsMessage, User
+from ..deps import admin_role_of, block_impersonation, get_current_user, log, permissions_for
+from ..models import Enterprise, ImpersonationTicket, SmsMessage, User
 from ..schemas import ChangePasswordIn, LoginIn, RegisterIn, TotpCodeIn, TotpDisableIn, TotpLoginIn
 from ..security import (
+    IMPERSONATION_TOKEN_SECONDS,
     TOTP_TICKET_SECONDS,
     create_login_ticket,
     create_token,
     hash_password,
+    parse_impersonation_ticket,
     parse_login_ticket,
     validate_password,
     verify_password,
@@ -410,6 +412,96 @@ def totp_status(user: User = Depends(get_current_user)):
     return {"enabled": bool(user.totp_enabled)}
 
 
+class ImpersonateTicketIn(BaseModel):
+    ticket: str = ""
+
+
+@router.post("/impersonate")
+def impersonate(payload: ImpersonateTicketIn, request: Request, db: Session = Depends(get_db)):
+    """管理员代登录兑换：用一次性票据换取 30 分钟代登录令牌（无需登录）。
+
+    请求体：{"ticket": 管理端 /admin/enterprises/{id}/impersonate 返回的票据}
+    响应与普通登录完全一致，额外返回：
+    {"impersonation": {"admin_id", "admin_username", "expires_at"}}
+    票据签名不合法 / 过期 / 已使用 / 发起人或目标账号失效均返回 400。
+    """
+    ip = client_ip(request)
+    user_agent = _user_agent(request)
+    invalid = HTTPException(status_code=400, detail="代登录票据无效或已过期，请重新发起")
+
+    ticket = parse_impersonation_ticket(payload.ticket)
+    if not ticket:
+        raise invalid
+    record = db.scalar(
+        select(ImpersonationTicket).where(
+            ImpersonationTicket.nonce == str(ticket.get("jti", ""))
+        )
+    )
+    if not record or record.used or record.expires_at <= now():
+        raise invalid
+
+    target = db.get(User, record.target_user_id)
+    admin = db.get(User, record.admin_id)
+    if (
+        not target
+        or target.role != "enterprise"
+        or target.status != "active"
+        or int(ticket.get("ver", 0)) != int(target.token_version or 0)
+    ):
+        raise invalid
+    # 发起人必须仍是启用中的平台超管，否则票据作废
+    if not admin or admin.status != "active" or admin.role != "admin" or admin_role_of(admin) != "owner":
+        raise invalid
+    enterprise = db.get(Enterprise, target.enterprise_id) if target.enterprise_id else None
+    if (
+        not enterprise
+        or enterprise.id != record.enterprise_id
+        or enterprise.status != "active"
+    ):
+        raise HTTPException(status_code=400, detail="企业已停用或不存在，无法代登录")
+
+    # 一次性消费：条件更新保证并发兑换下也只有一次成功
+    consumed = db.execute(
+        update(ImpersonationTicket)
+        .where(ImpersonationTicket.id == record.id, ImpersonationTicket.used.is_(False))
+        .values(used=True, used_at=now())
+    ).rowcount
+    db.commit()
+    if not consumed:
+        raise invalid
+
+    expires_at = now() + timedelta(seconds=IMPERSONATION_TOKEN_SECONDS)
+    token = create_token(
+        target.id,
+        target.role,
+        target.token_version or 0,
+        impersonator_id=admin.id,
+        expire_seconds=IMPERSONATION_TOKEN_SECONDS,
+    )
+    log(
+        db,
+        admin,
+        "代登录进入企业账号",
+        target=f"{enterprise.name} / {target.username}",
+        detail=f"来源 IP {ip}",
+        ip=ip,
+        enterprise_id=enterprise.id,
+    )
+    db.commit()
+    return {
+        "token": token,
+        "user": user_dict(target),
+        # 代登录会话只拿目标企业账号的权限，不继承平台管理员权限
+        "permissions": permissions_for(target),
+        "enterprise": enterprise_dict(enterprise),
+        "impersonation": {
+            "admin_id": admin.id,
+            "admin_username": admin.username,
+            "expires_at": expires_at.strftime("%Y-%m-%d %H:%M:%S"),
+        },
+    }
+
+
 @router.post("/register")
 def register(payload: RegisterIn, request: Request, db: Session = Depends(get_db)):
     if get_setting(db, "register_enabled") != "1":
@@ -481,6 +573,7 @@ def change_password(
     payload: ChangePasswordIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    _: None = Depends(block_impersonation),
 ):
     if not verify_password(payload.old_password, user.password_hash):
         raise HTTPException(status_code=400, detail="原密码不正确")

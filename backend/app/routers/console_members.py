@@ -9,7 +9,7 @@ from sqlalchemy import Text, and_, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db, now
-from ..deps import get_enterprise_context, log
+from ..deps import block_impersonation, get_enterprise_context, log
 from ..models import Enterprise, Member, MemberGroup, User
 from ..schemas import (
     BatchDeleteIn,
@@ -195,6 +195,7 @@ def delete_member(
     member_id: int,
     ctx: tuple[User, Enterprise] = Depends(get_enterprise_context),
     db: Session = Depends(get_db),
+    _: None = Depends(block_impersonation),
 ):
     user, enterprise = ctx
     member = db.get(Member, member_id)
@@ -212,6 +213,7 @@ def batch_delete(
     payload: BatchDeleteIn,
     ctx: tuple[User, Enterprise] = Depends(get_enterprise_context),
     db: Session = Depends(get_db),
+    _: None = Depends(block_impersonation),
 ):
     user, enterprise = ctx
     if not payload.ids:

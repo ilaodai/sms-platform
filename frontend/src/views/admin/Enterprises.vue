@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../../api'
+import { auth } from '../../stores/auth'
 import { enterpriseStatus, enterpriseStatusKeys, money, shortDate, statusOf } from '../../utils/format'
 
 const router = useRouter()
@@ -118,6 +119,13 @@ async function resetPassword(row) {
   ElMessageBox.alert(`账号：${data.username}，新密码：${data.password}`, '密码已重置', { type: 'success' })
 }
 
+// 客服代登录：只拿一次性票据，在新标签页用票据换取代登录令牌，避免顶掉当前管理员的登录态
+async function impersonate(row) {
+  const data = await http.post(`/admin/enterprises/${row.id}/impersonate`, {})
+  window.open(`/console?imp_ticket=${encodeURIComponent(data.ticket)}`, '_blank')
+  ElMessage.success(t('admin.enterprises.impersonateSuccess'))
+}
+
 onMounted(load)
 </script>
 
@@ -190,12 +198,15 @@ onMounted(load)
         <el-table-column :label="t('admin.enterprises.colCreatedAt')" width="140">
           <template #default="{ row }">{{ shortDate(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column :label="t('common.actions')" width="230" fixed="right">
+        <el-table-column :label="t('common.actions')" width="290" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="router.push(`/admin/enterprises/${row.id}`)">{{ t('console.campaigns.detail') }}</el-button>
             <el-button link type="primary" @click="openRecharge(row)">{{ t('admin.enterprises.recharge') }}</el-button>
             <el-button link :type="row.status === 'active' ? 'warning' : 'success'" @click="toggleStatus(row)">
               {{ row.status === 'active' ? t('admin.enterprises.disable') : t('admin.enterprises.enable') }}
+            </el-button>
+            <el-button v-if="auth.user?.admin_role === 'owner'" link type="warning" @click="impersonate(row)">
+              {{ t('admin.enterprises.impersonate') }}
             </el-button>
             <el-dropdown trigger="click" style="margin-left: 6px">
               <el-button link>{{ t('common.more') }}<el-icon><ArrowDown /></el-icon></el-button>

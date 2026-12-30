@@ -262,7 +262,12 @@ class ObservabilityMiddleware:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = int(message.get("status", 0))
-                MutableHeaders(scope=message)[observability.REQUEST_ID_HEADER] = request_id
+                headers = MutableHeaders(scope=message)
+                headers[observability.REQUEST_ID_HEADER] = request_id
+                # 代登录会话标明发起人：鉴权层解析 act 后写入 request.state，供排查与前端识别
+                impersonated_by = getattr(request.state, "impersonated_by", "")
+                if impersonated_by:
+                    headers["X-Impersonated-By"] = impersonated_by
             await send(message)
 
         try:

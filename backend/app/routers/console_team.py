@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import get_enterprise_context, log
+from ..deps import block_impersonation, get_enterprise_context, log
 from ..models import Enterprise, Member, MemberGroup, User
 from ..schemas import TeamUserIn
 from ..security import hash_password, validate_password
@@ -172,6 +172,7 @@ def delete_team_user(
     user_id: int,
     ctx: tuple[User, Enterprise] = Depends(get_enterprise_context),
     db: Session = Depends(get_db),
+    _: None = Depends(block_impersonation),
 ):
     user, enterprise = ctx
     _require_owner(user)

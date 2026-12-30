@@ -1,17 +1,24 @@
+import secrets
 import uuid
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import day_expr, get_db, now
-from ..deps import get_admin, log
-from ..models import Campaign, Enterprise, Member, SmsMessage, Transaction, User
+from ..deps import admin_role_of, client_ip, get_admin, log
+from ..models import Campaign, Enterprise, ImpersonationTicket, Member, SmsMessage, Transaction, User
 from ..schemas import AdjustIn, EnterpriseIn, EnterpriseUpdateIn
-from ..security import hash_password, validate_password
+from ..security import (
+    IMPERSONATION_TICKET_SECONDS,
+    create_impersonation_ticket,
+    hash_password,
+    validate_password,
+)
 from ..serializers import campaign_dict, enterprise_dict, transaction_dict, user_dict
+from ..services import login_audit
 from ..services.billing import add_transaction
 from ..utils import paginate, to_cent, yuan
 
@@ -28,6 +35,11 @@ class StatusIn(BaseModel):
 
 class ResetPasswordIn(BaseModel):
     password: str = ""
+
+
+class ImpersonateIn(BaseModel):
+    # 可选：指定企业下的目标账号；不传则默认该企业的主账号
+    user_id: int | None = None
 
 
 @router.get("/enterprises")
@@ -272,6 +284,93 @@ def reset_password(
     log(db, admin, "重置企业密码", target=owner.username)
     db.commit()
     return {"username": owner.username, "password": new_password}
+
+
+@router.post("/enterprises/{enterprise_id}/impersonate")
+def impersonate_enterprise_user(
+    enterprise_id: int,
+    request: Request,
+    payload: ImpersonateIn | None = None,
+    admin: User = Depends(get_admin),
+    db: Session = Depends(get_db),
+):
+    """平台超管代企业账号登录（客服代登录）：签发 60 秒一次性票据。
+
+    请求体可选 {"user_id"}：指定目标账号时必须属于该企业且状态正常，不传则取企业主账号。
+    响应：{"ticket", "expires_in": 60, "target": {user_id, username, name, enterprise_id, enterprise_name}}。
+    代登录令牌不在此接口下发，需前端新开标签页用票据调用 POST /api/auth/impersonate 兑换。
+    """
+    if admin_role_of(admin) != "owner":
+        raise HTTPException(status_code=403, detail="仅平台超级管理员可发起代登录")
+    enterprise = db.get(Enterprise, enterprise_id)
+    if not enterprise:
+        raise HTTPException(status_code=404, detail="企业不存在")
+    if enterprise.status != "active":
+        raise HTTPException(status_code=400, detail="企业已停用或未通过审核，无法代登录")
+
+    if payload and payload.user_id:
+        target = db.get(User, payload.user_id)
+        if not target or target.role != "enterprise" or target.enterprise_id != enterprise.id:
+            raise HTTPException(status_code=400, detail="目标账号不属于该企业")
+        if target.status != "active":
+            raise HTTPException(status_code=400, detail="目标账号已被停用，无法代登录")
+    else:
+        target = db.scalar(
+            select(User)
+            .where(User.enterprise_id == enterprise.id, User.sub_role == "owner")
+            .order_by(User.id)
+        )
+        if not target:
+            raise HTTPException(status_code=400, detail="该企业暂无主账号，无法代登录")
+        if target.status != "active":
+            raise HTTPException(status_code=400, detail="该企业主账号已被停用，无法代登录")
+
+    ip = client_ip(request)
+    user_agent = (request.headers.get("user-agent") or "")[:255]
+    nonce = secrets.token_hex(16)
+    ticket = create_impersonation_ticket(
+        admin.id, target.id, enterprise.id, target.token_version or 0, nonce
+    )
+    db.add(
+        ImpersonationTicket(
+            nonce=nonce,
+            admin_id=admin.id,
+            target_user_id=target.id,
+            enterprise_id=enterprise.id,
+            expires_at=now() + timedelta(seconds=IMPERSONATION_TICKET_SECONDS),
+        )
+    )
+    log(
+        db,
+        admin,
+        "管理员代登录",
+        target=f"{enterprise.name} / {target.username}",
+        detail=f"来源 IP {ip}，UA {user_agent[:120]}",
+        ip=ip,
+        enterprise_id=enterprise.id,
+    )
+    db.commit()
+    # 登录审计留痕：方便企业在登录记录里看到「管理员代登录」而非本人登录
+    login_audit.record(
+        username=target.username,
+        user_id=target.id,
+        enterprise_id=enterprise.id,
+        ip=ip,
+        user_agent=user_agent,
+        success=True,
+        reason="管理员代登录",
+    )
+    return {
+        "ticket": ticket,
+        "expires_in": IMPERSONATION_TICKET_SECONDS,
+        "target": {
+            "user_id": target.id,
+            "username": target.username,
+            "name": target.name,
+            "enterprise_id": enterprise.id,
+            "enterprise_name": enterprise.name,
+        },
+    }
 
 
 @router.get("/finance/margin")

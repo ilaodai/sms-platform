@@ -884,3 +884,20 @@ class LoginAudit(Base):
     # 失败原因：密码错误 / 账号锁定 / 验证码错误 / TOTP 错误 / 账号停用 等
     reason: Mapped[str] = mapped_column(String(100), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class ImpersonationTicket(Base):
+    """管理员代企业账号登录的一次性票据：60 秒有效，兑换后 used=True 且不可重放"""
+
+    __tablename__ = "impersonation_tickets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 票据里的 jti，唯一且一次性
+    nonce: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    admin_id: Mapped[int] = mapped_column(Integer, index=True)
+    target_user_id: Mapped[int] = mapped_column(Integer, index=True)
+    enterprise_id: Mapped[int] = mapped_column(Integer, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

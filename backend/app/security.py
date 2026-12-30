@@ -10,6 +10,9 @@ from .config import SECRET_KEY, TOKEN_EXPIRE_HOURS
 
 # TOTP 二次验证一次性登录票据的有效期（秒）
 TOTP_TICKET_SECONDS = 300
+# 管理员代企业账号登录：一次性票据 60 秒，换到的代登录令牌仅 30 分钟
+IMPERSONATION_TICKET_SECONDS = 60
+IMPERSONATION_TOKEN_SECONDS = 30 * 60
 
 
 def hash_password(password: str) -> str:
@@ -71,16 +74,37 @@ def _b64decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def create_token(user_id: int, role: str, version: int = 0) -> str:
+def _sign(payload: dict) -> str:
+    """统一的 HMAC-SHA256 签名格式：base64url(payload).base64url(signature)。"""
+    body = _b64encode(json.dumps(payload, separators=(",", ":")).encode())
+    sig = hmac.new(SECRET_KEY.encode(), body.encode(), hashlib.sha256).digest()
+    return f"{body}.{_b64encode(sig)}"
+
+
+def create_token(
+    user_id: int,
+    role: str,
+    version: int = 0,
+    *,
+    impersonator_id: int | None = None,
+    expire_seconds: int | None = None,
+) -> str:
+    """签发 access token。
+
+    impersonator_id 非空表示管理员代登录令牌：有效期缩短为 30 分钟，
+    载荷额外带 act（发起代登录的管理员 user_id）与 typ="imp"，供鉴权层与受限操作校验。
+    """
+    ttl = expire_seconds if expire_seconds is not None else TOKEN_EXPIRE_HOURS * 3600
     payload = {
         "uid": user_id,
         "role": role,
         "ver": version,
-        "exp": int((datetime.now() + timedelta(hours=TOKEN_EXPIRE_HOURS)).timestamp()),
+        "exp": int((datetime.now() + timedelta(seconds=ttl)).timestamp()),
     }
-    body = _b64encode(json.dumps(payload, separators=(",", ":")).encode())
-    sig = hmac.new(SECRET_KEY.encode(), body.encode(), hashlib.sha256).digest()
-    return f"{body}.{_b64encode(sig)}"
+    if impersonator_id is not None:
+        payload["act"] = impersonator_id
+        payload["typ"] = "imp"
+    return _sign(payload)
 
 
 def create_login_ticket(user_id: int, version: int, nonce: str) -> str:
@@ -90,22 +114,55 @@ def create_login_ticket(user_id: int, version: int, nonce: str) -> str:
     jti 为一次性随机数，服务端把它写入 users.totp_ticket_nonce，校验通过后立即清空，
     因此同一票据无法重放。票据不是 access token（typ=totp），不能用于访问业务接口。
     """
-    payload = {
-        "uid": user_id,
-        "ver": version,
-        "jti": nonce,
-        "typ": "totp",
-        "exp": int((datetime.now() + timedelta(seconds=TOTP_TICKET_SECONDS)).timestamp()),
-    }
-    body = _b64encode(json.dumps(payload, separators=(",", ":")).encode())
-    sig = hmac.new(SECRET_KEY.encode(), body.encode(), hashlib.sha256).digest()
-    return f"{body}.{_b64encode(sig)}"
+    return _sign(
+        {
+            "uid": user_id,
+            "ver": version,
+            "jti": nonce,
+            "typ": "totp",
+            "exp": int((datetime.now() + timedelta(seconds=TOTP_TICKET_SECONDS)).timestamp()),
+        }
+    )
 
 
 def parse_login_ticket(ticket: str) -> dict | None:
     """校验并解析登录票据，签名不合法/过期/类型不符时返回 None。"""
     payload = parse_token(ticket or "")
     if not payload or payload.get("typ") != "totp":
+        return None
+    return payload
+
+
+def create_impersonation_ticket(
+    admin_id: int, user_id: int, enterprise_id: int, version: int, nonce: str
+) -> str:
+    """管理员代登录的一次性票据：60 秒有效，签名算法与 access token 一致。
+
+    载荷含 uid（目标账号）、aid（发起代登录的管理员）、eid（目标企业）、
+    ver（目标账号当时的 token_version）与 jti（一次性随机数）。
+    jti 落库到 impersonation_tickets，兑换成功后标记已用，因此同一票据无法重放；
+    票据 typ=imp，但缺少 act 字段，不能当作 access token 使用。
+    """
+    return _sign(
+        {
+            "uid": user_id,
+            "aid": admin_id,
+            "eid": enterprise_id,
+            "ver": version,
+            "jti": nonce,
+            "typ": "imp",
+            "exp": int((datetime.now() + timedelta(seconds=IMPERSONATION_TICKET_SECONDS)).timestamp()),
+        }
+    )
+
+
+def parse_impersonation_ticket(ticket: str) -> dict | None:
+    """校验并解析代登录票据；签名不合法/过期/类型不符/不是票据时返回 None。"""
+    payload = parse_token(ticket or "")
+    if not payload or payload.get("typ") != "imp":
+        return None
+    # 代登录令牌带 act 但没有 jti，避免令牌被当作票据重复兑换
+    if not payload.get("jti") or "act" in payload:
         return None
     return payload
 

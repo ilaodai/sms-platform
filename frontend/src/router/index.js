@@ -1,7 +1,8 @@
 import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { adminPerms, auth, can, fetchMe, homePath } from '../stores/auth'
+import http from '../api'
+import { adminPerms, applyImpersonation, auth, can, fetchMe, homePath } from '../stores/auth'
 import i18n, { setDocumentTitle } from '../i18n'
 
 const routes = [
@@ -90,8 +91,26 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+  // 代登录入口：URL 只带一次性票据，兑换成功后立即从地址栏移除并进入企业端
+  if (to.query.imp_ticket) {
+    try {
+      const data = await http.post(
+        '/auth/impersonate',
+        { ticket: String(to.query.imp_ticket) },
+        { silent: true }
+      )
+      applyImpersonation(data)
+      const query = { ...to.query }
+      delete query.imp_ticket
+      return { path: '/console', query }
+    } catch (error) {
+      ElMessage.error(error.response?.data?.detail || i18n.global.t('console.impersonate.failed'))
+      // imp_failed 让登录页在这种场景下不被「已登录自动跳转」逻辑带走
+      return { path: '/login', query: { imp_failed: '1' } }
+    }
+  }
   if (to.meta.public) {
-    if (auth.token && to.path === '/login') return homePath()
+    if (auth.token && to.path === '/login' && !to.query.imp_failed) return homePath()
     return true
   }
   if (!auth.token) return `/login?redirect=${encodeURIComponent(to.fullPath)}`

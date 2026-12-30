@@ -2,12 +2,13 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
-import { auth, can, fetchMe, logout } from '../stores/auth'
+import { auth, can, fetchMe, isImpersonating, logout, logoutImpersonation } from '../stores/auth'
 import { loadOnboarding, onboardingVisible } from '../stores/onboarding'
 import { resolveRouteTitleKey } from '../i18n'
 import { theme } from '../utils/theme'
+import { parseLocalTime } from '../utils/impersonation'
 import HeaderActions from '../components/HeaderActions.vue'
 
 const route = useRoute()
@@ -134,6 +135,37 @@ const lowBalance = computed(() => {
 // 引导未完成且用户未关闭提示时，新建群发入口显示小圆点
 const guideTip = computed(() => onboardingVisible())
 
+// ---------------- 客服务代登录：顶部横幅与倒计时 ----------------
+const impersonating = computed(() => Boolean(auth.impersonation) && isImpersonating())
+const impRemainSeconds = ref(0)
+let impTimer = null
+
+function syncImpRemain() {
+  const expiresAt = parseLocalTime(auth.impersonation?.expires_at)
+  impRemainSeconds.value = expiresAt
+    ? Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / 1000))
+    : 0
+}
+// 剩余分钟数向上取整，最小显示 1 分钟，避免「剩余 0 分钟」仍在操作
+const impRemainMinutes = computed(() => Math.max(1, Math.ceil(impRemainSeconds.value / 60)))
+
+function exitImpersonation(expired = false) {
+  if (impTimer) {
+    clearInterval(impTimer)
+    impTimer = null
+  }
+  // 无论是否已过期，都只清空代登录键，绝不动管理员在 localStorage 的登录态
+  logoutImpersonation()
+  if (expired) ElMessage.warning(t('console.impersonate.expired'))
+  router.replace('/login')
+}
+
+function tickImpersonation() {
+  if (!impersonating.value) return
+  syncImpRemain()
+  if (impRemainSeconds.value <= 0) exitImpersonation(true)
+}
+
 function isActive(item) {
   return route.path === item.path || route.path.startsWith(`${item.match || item.path}/`)
 }
@@ -170,9 +202,16 @@ watch(
 onMounted(() => {
   refresh()
   timer = setInterval(refresh, 60000)
+  if (impersonating.value) {
+    syncImpRemain()
+    impTimer = setInterval(tickImpersonation, 1000)
+  }
 })
 
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => {
+  clearInterval(timer)
+  if (impTimer) clearInterval(impTimer)
+})
 
 async function handleLogout() {
   await ElMessageBox.confirm(t('topbar.logoutConfirm'), t('topbar.logout'), {
@@ -259,6 +298,22 @@ function skipToMain() {
     <div v-if="drawer" class="drawer-mask" aria-hidden="true" @click="drawer = false"></div>
 
     <div class="main">
+      <!-- 客服代登录提示条：醒目但浅底深字，浅色与深色主题都可读 -->
+      <div v-if="impersonating" class="imp-banner" role="status" aria-live="polite">
+        <el-icon class="imp-icon" aria-hidden="true"><WarningFilled /></el-icon>
+        <span class="imp-text">
+          {{
+            t('console.impersonate.banner', {
+              enterprise: auth.enterprise?.name || '-',
+              account: auth.user?.name || auth.user?.username || '-',
+              minutes: impRemainMinutes
+            })
+          }}
+        </span>
+        <el-button size="small" type="warning" plain class="imp-exit" @click="exitImpersonation(false)">
+          {{ t('console.impersonate.exit') }}
+        </el-button>
+      </div>
       <header class="topbar">
         <button
           class="nav-toggle"
@@ -383,5 +438,33 @@ function skipToMain() {
 .btn-guide-dot {
   margin-left: 4px;
   background: #ffd479;
+}
+
+/* 客服代登录横幅：浅色/深色主题都使用主题变量的浅底深字，保证可读性 */
+.imp-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--stat-orange-bg);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--warn-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.imp-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.imp-icon {
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.imp-exit {
+  flex-shrink: 0;
 }
 </style>

@@ -378,6 +378,13 @@ export default {
   },
   // 企业端页面文案：按页面拆分命名空间，避免扁平 key 冲突
   console: {
+    // 客服代登录：顶部横幅与异常提示
+    impersonate: {
+      banner: '正在以 {enterprise} / {account} 身份操作（客服代登录，剩余 {minutes} 分钟）',
+      exit: '退出代登录',
+      expired: '代登录已过期，请重新登录',
+      failed: '代登录票据无效或已过期，请重新发起'
+    },
     dashboard: {
       guideTitle: '新手引导',
       guideSub: '已完成 {completed}/{total} 步，完成全部引导即可开始正式群发',
@@ -1605,7 +1612,9 @@ export default {
       confirmCreate: '确认开通',
       adjustTitle: '账户调整 · {name}',
       formAmount: '金额(元)',
-      adjustRemarkPlaceholder: '如：线下转账到账'
+      adjustRemarkPlaceholder: '如：线下转账到账',
+      impersonate: '代登录',
+      impersonateSuccess: '已在新标签页打开该企业账号'
     },
     audits: {
       title: '审核中心',

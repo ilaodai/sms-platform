@@ -364,6 +364,13 @@ export default {
     }
   },
   console: {
+    // Support impersonation: top banner and error hints
+    impersonate: {
+      banner: 'Operating as {enterprise} / {account} (support impersonation, {minutes} min left)',
+      exit: 'Exit impersonation',
+      expired: 'Impersonation expired, please sign in again',
+      failed: 'Impersonation ticket is invalid or expired, please start again'
+    },
     dashboard: {
       guideTitle: 'Getting started',
       guideSub: '{completed}/{total} steps done; finish them to start sending campaigns',
@@ -1589,7 +1596,9 @@ export default {
       confirmCreate: 'Create',
       adjustTitle: 'Balance adjustment · {name}',
       formAmount: 'Amount (CNY)',
-      adjustRemarkPlaceholder: 'e.g. offline transfer received'
+      adjustRemarkPlaceholder: 'e.g. offline transfer received',
+      impersonate: 'Impersonate',
+      impersonateSuccess: 'Opened this enterprise account in a new tab'
     },
     audits: {
       title: 'Review center',

@@ -250,10 +250,47 @@ def get_current_user(
         raise HTTPException(status_code=401, detail="账号不存在或已被停用")
     if int(payload.get("ver", 0)) != int(user.token_version or 0):
         raise HTTPException(status_code=401, detail="登录状态已失效，请重新登录")
+    impersonator = _check_impersonator(payload, db)
     ensure_admin_ip(request, user, db)
     ensure_admin_module(request, user)
     request.state.user = user
+    request.state.impersonator = impersonator
+    request.state.impersonated_by = impersonator.username if impersonator else ""
     return user
+
+
+def _check_impersonator(payload: dict, db: Session) -> User | None:
+    """代登录令牌（带 act）额外校验：发起人必须仍是启用中的平台超级管理员。
+
+    校验失败统一按登录失效处理，代登录会话立即作废，不会退回成普通企业会话。
+    """
+    admin_id = payload.get("act")
+    if admin_id is None:
+        return None
+    if payload.get("typ") != "imp":
+        raise HTTPException(status_code=401, detail="登录状态已失效，请重新登录")
+    admin = db.get(User, admin_id)
+    if (
+        not admin
+        or admin.status != "active"
+        or admin.role != "admin"
+        or admin_role_of(admin) != "owner"
+    ):
+        raise HTTPException(status_code=401, detail="代登录已失效，请重新登录")
+    return admin
+
+
+def block_impersonation(
+    request: Request,
+    _: User = Depends(get_current_user),
+) -> None:
+    """受限操作拦截：代登录会话下禁止改密、删除成员等高风险动作。
+
+    依赖 get_current_user 保证代登录信息已解析（同一请求内结果复用，不会重复查库）；
+    未登录时由 get_current_user 先抛 401，这里只处理已登录的代登录态。
+    """
+    if getattr(request.state, "impersonator", None):
+        raise HTTPException(status_code=403, detail="代登录状态下不允许执行该操作")
 
 
 def get_admin(user: User = Depends(get_current_user)) -> User:
