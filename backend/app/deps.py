@@ -147,6 +147,8 @@ ADMIN_PATH_MODULES = {
     "dashboard": "dashboard",
     "screen": "dashboard",
     "tickets": "ticket",
+    # 登录审计：归入监控模块，具备 monitor 权限的管理员角色可查看全平台登录记录
+    "security": "monitor",
 }
 
 

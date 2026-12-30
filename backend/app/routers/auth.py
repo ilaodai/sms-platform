@@ -1,3 +1,5 @@
+import logging
+import secrets
 import threading
 import time
 import uuid
@@ -12,13 +14,23 @@ from sqlalchemy.orm import Session
 from ..db import get_db, now
 from ..deps import get_current_user, log, permissions_for
 from ..models import Enterprise, SmsMessage, User
-from ..schemas import ChangePasswordIn, LoginIn, RegisterIn
-from ..security import create_token, hash_password, validate_password, verify_password
+from ..schemas import ChangePasswordIn, LoginIn, RegisterIn, TotpCodeIn, TotpDisableIn, TotpLoginIn
+from ..security import (
+    TOTP_TICKET_SECONDS,
+    create_login_ticket,
+    create_token,
+    hash_password,
+    parse_login_ticket,
+    validate_password,
+    verify_password,
+)
 from ..serializers import enterprise_dict, user_dict
+from ..services import login_audit, totp
 from ..services.captcha import create_captcha, verify_captcha
 from ..services.settings import default_price_cent, get_setting, int_setting
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
+logger = logging.getLogger("sms.auth")
 
 MAX_LOGIN_FAIL = 5
 LOCK_MINUTES = 15
@@ -82,14 +94,105 @@ def captcha():
     return create_captcha()
 
 
+def _user_agent(request: Request) -> str:
+    """请求 UA，统一截断到 255 字符（与 login_audits.user_agent 列宽一致）。"""
+    return (request.headers.get("user-agent") or "")[:255]
+
+
+def _login_response(user: User, enterprise: Enterprise | None) -> dict:
+    """登录成功响应：账号密码直登与 TOTP 第二步共用，保证前端处理完全一致。"""
+    return {
+        "token": create_token(user.id, user.role, user.token_version or 0),
+        "user": user_dict(user),
+        "permissions": permissions_for(user),
+        "enterprise": enterprise_dict(enterprise) if enterprise else None,
+    }
+
+
+def _block_error(db: Session, user: User) -> tuple[str, str] | None:
+    """账号/企业状态拦截，返回 (审计原因, 错误提示)；可正常登录时返回 None。"""
+    if user.status != "active":
+        return "账号停用", "账号已被停用，请联系管理员"
+    if user.role != "enterprise":
+        return None
+    enterprise = db.get(Enterprise, user.enterprise_id) if user.enterprise_id else None
+    if not enterprise:
+        return "企业信息不存在", "企业信息不存在"
+    if enterprise.status == "disabled":
+        return "企业停用", "企业账号已停用，请联系平台客服"
+    if enterprise.status == "rejected":
+        return "企业停用", "企业入驻申请未通过，请联系平台客服"
+    return None
+
+
+def _finish_login(
+    db: Session,
+    user: User,
+    enterprise: Enterprise | None,
+    ip: str,
+    user_agent: str,
+    detail: str = "PC 端登录",
+) -> dict:
+    """登录成功收尾：刷新登录时间、清零失败计数、写操作日志与登录审计、推送新 IP 提醒。"""
+    first_login = user.last_login_at is None
+    user.last_login_at = now()
+    user.login_fail_count = 0
+    user.locked_until = None
+    # 一次性登录票据用完即失效
+    user.totp_ticket_nonce = None
+    db.commit()
+    log(db, user, "登录系统", detail=detail, ip=ip)
+    db.commit()
+    # 先按历史记录判断是否新 IP（本次成功审计尚未写入），再补写成功审计
+    login_audit.maybe_alert_new_ip(db, user, ip, first_login=first_login)
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001  提醒写入失败不影响登录
+        db.rollback()
+        logger.warning("异常登录提醒提交失败（已忽略）", exc_info=True)
+    login_audit.record(
+        username=user.username,
+        user_id=user.id,
+        enterprise_id=user.enterprise_id,
+        ip=ip,
+        user_agent=user_agent,
+        success=True,
+    )
+    return _login_response(user, enterprise)
+
+
 @router.post("/login")
 def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
+    """账号密码登录。
+
+    请求体：{"username", "password", "captcha_id", "captcha"}（后两项仅在要求图形验证码时需要）。
+    未开启二次验证时响应（与历史版本一致）：
+    {"token", "user", "permissions", "enterprise"}
+    已开启二次验证时响应（不返回 token，需再调 POST /api/auth/login/totp）：
+    {"totp_required": true, "ticket": str, "expire_seconds": 300}
+    """
     ip = client_ip(request)
+    user_agent = _user_agent(request)
+    username = payload.username.strip()
     _check_login_rate(ip)
-    user = db.scalar(select(User).where(User.username == payload.username.strip()))
+
+    def fail(reason: str, detail: str, status: int = 400, user: User | None = None):
+        """统一失败出口：先写登录审计再抛错，保证每类失败都留痕。"""
+        login_audit.record(
+            username=username,
+            user_id=user.id if user else None,
+            enterprise_id=user.enterprise_id if user else None,
+            ip=ip,
+            user_agent=user_agent,
+            success=False,
+            reason=reason,
+        )
+        raise HTTPException(status_code=status, detail=detail)
+
+    user = db.scalar(select(User).where(User.username == username))
     if user and user.locked_until and user.locked_until > now():
         minutes = max(1, int(((user.locked_until - now()).total_seconds() + 59) // 60))
-        raise HTTPException(status_code=400, detail=f"账号已锁定，请在 {minutes} 分钟后重试")
+        fail("账号锁定", f"账号已锁定，请在 {minutes} 分钟后重试", user=user)
     # 连续密码错误达到阈值后，登录需先通过图形验证码
     captcha_after = int_setting(db, "login_captcha_after", 3)
     captcha_on = get_setting(db, "login_captcha_enabled") == "1"
@@ -100,7 +203,7 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
         and (user.login_fail_count or 0) >= captcha_after
         and not verify_captcha(payload.captcha_id, payload.captcha)
     ):
-        raise HTTPException(status_code=400, detail="密码错误次数较多，请输入正确的图形验证码")
+        fail("验证码错误", "密码错误次数较多，请输入正确的图形验证码", user=user)
     if not user or not verify_password(payload.password, user.password_hash):
         _record_login_failure(ip)
         if user:
@@ -108,37 +211,203 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
             if user.login_fail_count >= MAX_LOGIN_FAIL:
                 user.login_fail_count = 0
                 user.locked_until = now() + timedelta(minutes=LOCK_MINUTES)
-                log(db, user, "账号锁定", detail=f"连续密码错误 {MAX_LOGIN_FAIL} 次，锁定 {LOCK_MINUTES} 分钟", ip=client_ip(request))
+                log(db, user, "账号锁定", detail=f"连续密码错误 {MAX_LOGIN_FAIL} 次，锁定 {LOCK_MINUTES} 分钟", ip=ip)
                 db.commit()
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"密码连续错误 {MAX_LOGIN_FAIL} 次，账号已锁定 {LOCK_MINUTES} 分钟",
+                fail(
+                    "账号锁定",
+                    f"密码连续错误 {MAX_LOGIN_FAIL} 次，账号已锁定 {LOCK_MINUTES} 分钟",
+                    user=user,
                 )
             db.commit()
-        raise HTTPException(status_code=400, detail="账号或密码错误")
-    if user.status != "active":
-        raise HTTPException(status_code=403, detail="账号已被停用，请联系管理员")
+            fail("密码错误", "账号或密码错误", user=user)
+        fail("账号不存在", "账号或密码错误")
+
+    block = _block_error(db, user)
+    if block:
+        fail(block[0], block[1], status=403, user=user)
+
+    if user.totp_enabled:
+        # 密码已校验通过：签发 5 分钟一次性票据，等第二步动态码校验后再发令牌
+        nonce = secrets.token_hex(16)
+        user.totp_ticket_nonce = nonce
+        # 密码正确，先清空历史失败计数，避免第一步的历史失败把第二步正常操作锁死
+        user.login_fail_count = 0
+        user.locked_until = None
+        db.commit()
+        return {
+            "totp_required": True,
+            "ticket": create_login_ticket(user.id, user.token_version or 0, nonce),
+            "expire_seconds": TOTP_TICKET_SECONDS,
+        }
 
     enterprise = db.get(Enterprise, user.enterprise_id) if user.enterprise_id else None
-    if user.role == "enterprise":
-        if not enterprise:
-            raise HTTPException(status_code=403, detail="企业信息不存在")
-        if enterprise.status in ("disabled", "rejected"):
-            note = "企业账号已停用" if enterprise.status == "disabled" else "企业入驻申请未通过"
-            raise HTTPException(status_code=403, detail=f"{note}，请联系平台客服")
+    return _finish_login(db, user, enterprise, ip, user_agent)
 
-    user.last_login_at = now()
-    user.login_fail_count = 0
-    user.locked_until = None
+
+@router.post("/login/totp")
+def login_totp(payload: TotpLoginIn, request: Request, db: Session = Depends(get_db)):
+    """二次验证第二步：校验一次性票据与动态码，成功后返回与账号密码登录一致的响应。
+
+    请求体：{"ticket": 第一步返回的票据, "code": 6 位动态码}
+    成功响应：{"token", "user", "permissions", "enterprise"}（与账号密码直登完全一致）
+    失败响应：400 + detail（动态验证码错误 / 验证已过期，请重新登录 / 账号已锁定…）
+    """
+    ip = client_ip(request)
+    user_agent = _user_agent(request)
+    _check_login_rate(ip)
+    ticket = parse_login_ticket(payload.ticket)
+    user = db.get(User, ticket.get("uid")) if ticket else None
+
+    def reject(reason: str) -> None:
+        login_audit.record(
+            username=user.username if user else "",
+            user_id=user.id if user else None,
+            enterprise_id=user.enterprise_id if user else None,
+            ip=ip,
+            user_agent=user_agent,
+            success=False,
+            reason=reason,
+        )
+        raise HTTPException(status_code=400, detail="验证已过期，请重新登录")
+
+    if not user or not user.totp_enabled or not user.totp_secret:
+        reject("TOTP 票据无效")
+    # 一次性 + 绑定当前 token_version：改密/强制下线后票据同时失效，也无法重放
+    if (
+        int(ticket.get("ver", 0)) != int(user.token_version or 0)
+        or not user.totp_ticket_nonce
+        or not secrets.compare_digest(str(ticket.get("jti", "")), user.totp_ticket_nonce)
+    ):
+        reject("TOTP 票据无效")
+    if user.locked_until and user.locked_until > now():
+        minutes = max(1, int(((user.locked_until - now()).total_seconds() + 59) // 60))
+        login_audit.record(
+            username=user.username,
+            user_id=user.id,
+            enterprise_id=user.enterprise_id,
+            ip=ip,
+            user_agent=user_agent,
+            success=False,
+            reason="账号锁定",
+        )
+        raise HTTPException(status_code=400, detail=f"账号已锁定，请在 {minutes} 分钟后重试")
+
+    if not totp.verify_code(user.totp_secret, payload.code):
+        # 动态码错误计入既有失败次数与锁定逻辑，避免被暴力猜码
+        _record_login_failure(ip)
+        user.login_fail_count = (user.login_fail_count or 0) + 1
+        locked = user.login_fail_count >= MAX_LOGIN_FAIL
+        if locked:
+            user.login_fail_count = 0
+            user.locked_until = now() + timedelta(minutes=LOCK_MINUTES)
+            user.totp_ticket_nonce = None
+            log(
+                db,
+                user,
+                "账号锁定",
+                detail=f"动态码连续错误 {MAX_LOGIN_FAIL} 次，锁定 {LOCK_MINUTES} 分钟",
+                ip=ip,
+            )
+        db.commit()
+        login_audit.record(
+            username=user.username,
+            user_id=user.id,
+            enterprise_id=user.enterprise_id,
+            ip=ip,
+            user_agent=user_agent,
+            success=False,
+            reason="TOTP 错误",
+        )
+        if locked:
+            raise HTTPException(
+                status_code=400,
+                detail=f"动态码连续错误 {MAX_LOGIN_FAIL} 次，账号已锁定 {LOCK_MINUTES} 分钟",
+            )
+        raise HTTPException(status_code=400, detail="动态验证码错误")
+
+    block = _block_error(db, user)
+    if block:
+        login_audit.record(
+            username=user.username,
+            user_id=user.id,
+            enterprise_id=user.enterprise_id,
+            ip=ip,
+            user_agent=user_agent,
+            success=False,
+            reason=block[0],
+        )
+        raise HTTPException(status_code=403, detail=block[1])
+
+    enterprise = db.get(Enterprise, user.enterprise_id) if user.enterprise_id else None
+    return _finish_login(db, user, enterprise, ip, user_agent, detail="TOTP 二次验证登录")
+
+
+@router.post("/totp/setup")
+def totp_setup(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """生成 TOTP 密钥：只暂存到 totp_secret，验证一次动态码后才真正开启。
+
+    请求体：无（需登录）。响应：{"secret": base32 密钥, "otpauth_url": otpauth:// 链接}
+    """
+    if user.totp_enabled:
+        raise HTTPException(status_code=400, detail="二次验证已开启，如需更换请先关闭")
+    secret = totp.generate_secret()
+    user.totp_secret = secret
     db.commit()
-    log(db, user, "登录系统", detail="PC 端登录", ip=client_ip(request))
+    return {"secret": secret, "otpauth_url": totp.provisioning_url(secret, user.username)}
+
+
+@router.post("/totp/enable")
+def totp_enable(
+    payload: TotpCodeIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """开启 TOTP：校验一次动态码通过后置 totp_enabled=True。
+
+    请求体：{"code": 6 位动态码}；响应：{"message": str, "enabled": true}
+    """
+    if user.totp_enabled:
+        return {"message": "二次验证已开启", "enabled": True}
+    if not user.totp_secret:
+        raise HTTPException(status_code=400, detail="请先生成二次验证密钥")
+    if not totp.verify_code(user.totp_secret, payload.code):
+        raise HTTPException(status_code=400, detail="动态验证码错误，请确认验证器时间是否准确")
+    user.totp_enabled = True
+    log(db, user, "开启二次验证", detail="已开启 TOTP 动态口令", ip=client_ip(request))
     db.commit()
-    return {
-        "token": create_token(user.id, user.role, user.token_version or 0),
-        "user": user_dict(user),
-        "permissions": permissions_for(user),
-        "enterprise": enterprise_dict(enterprise) if enterprise else None,
-    }
+    return {"message": "二次验证已开启", "enabled": True}
+
+
+@router.post("/totp/disable")
+def totp_disable(
+    payload: TotpDisableIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """关闭 TOTP：登录密码与动态码都对才关闭，并清空密钥。
+
+    请求体：{"password": 登录密码, "code": 6 位动态码}；响应：{"message": str, "enabled": false}
+    """
+    if not user.totp_enabled:
+        raise HTTPException(status_code=400, detail="当前未开启二次验证")
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=400, detail="登录密码不正确")
+    if not totp.verify_code(user.totp_secret or "", payload.code):
+        raise HTTPException(status_code=400, detail="动态验证码错误")
+    user.totp_enabled = False
+    user.totp_secret = None
+    user.totp_ticket_nonce = None
+    log(db, user, "关闭二次验证", detail="已关闭 TOTP 动态口令", ip=client_ip(request))
+    db.commit()
+    return {"message": "二次验证已关闭", "enabled": False}
+
+
+@router.get("/totp/status")
+def totp_status(user: User = Depends(get_current_user)):
+    """当前登录账号的二次验证状态：{"enabled": bool}。"""
+    return {"enabled": bool(user.totp_enabled)}
 
 
 @router.post("/register")

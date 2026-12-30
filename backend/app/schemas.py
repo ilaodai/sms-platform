@@ -25,6 +25,26 @@ class ChangePasswordIn(BaseModel):
     new_password: str
 
 
+class TotpCodeIn(BaseModel):
+    """开启 TOTP：只需一次性动态码"""
+
+    code: str
+
+
+class TotpDisableIn(BaseModel):
+    """关闭 TOTP：密码 + 动态码双因子校验"""
+
+    password: str
+    code: str
+
+
+class TotpLoginIn(BaseModel):
+    """第二步登录：一次性票据 + 动态码"""
+
+    ticket: str
+    code: str
+
+
 class MemberIn(BaseModel):
     name: str = ""
     phone: str

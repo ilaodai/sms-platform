@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../../api'
-import { can } from '../../stores/auth'
+import { can, auth } from '../../stores/auth'
 import { shortDate } from '../../utils/format'
 import { passwordError } from '../../utils/security'
 
@@ -123,9 +123,15 @@ async function toggle(row) {
 }
 
 async function forceLogout(row) {
-  await ElMessageBox.confirm(`强制下线后「${row.username}」需要重新登录，是否继续？`, '强制下线', { type: 'warning' })
-  await http.post(`/console/team/${row.id}/force-logout`)
-  ElMessage.success('该子账号已强制下线')
+  await ElMessageBox.confirm(
+    t('console.team.forceLogoutConfirm', { name: row.username }),
+    t('console.team.forceLogoutTitle'),
+    { type: 'warning' }
+  )
+  // 统一走登录安全接口：目标账号 token_version 自增，旧令牌立即失效
+  await http.post(`/console/security/kick/${row.id}`)
+  ElMessage.success(t('console.team.forceLogoutSuccess'))
+  load()
 }
 
 onMounted(load)
@@ -186,7 +192,14 @@ onMounted(load)
               <el-button link :type="row.status === 'active' ? 'warning' : 'success'" @click="toggle(row)">
                 {{ row.status === 'active' ? t('common.disable') : t('common.enable') }}
               </el-button>
-              <el-button link type="warning" @click="forceLogout(row)">{{ t('console.team.forceLogout') }}</el-button>
+              <el-button
+                v-if="row.id !== auth.user?.id"
+                link
+                type="warning"
+                @click="forceLogout(row)"
+              >
+                {{ t('console.team.forceLogout') }}
+              </el-button>
               <el-button link type="danger" @click="remove(row)">{{ t('common.delete') }}</el-button>
             </template>
             <span v-else class="small muted">—</span>

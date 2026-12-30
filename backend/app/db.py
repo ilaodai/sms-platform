@@ -152,6 +152,11 @@ COLUMN_PATCHES = {
         # 子账号数据范围（与 alembic 0008 保持一致）：空 JSON 数组表示不限制
         ("scope_group_ids", "TEXT DEFAULT '[]' NOT NULL"),
         ("scope_tags", "TEXT DEFAULT '[]' NOT NULL"),
+        # TOTP 二次验证（与 alembic 0014 保持一致）：secret 可空表示未绑定，
+        # nonce 为一次性登录票据的随机数，校验通过后清空
+        ("totp_secret", "VARCHAR(64)"),
+        ("totp_enabled", "BOOLEAN DEFAULT 0 NOT NULL"),
+        ("totp_ticket_nonce", "VARCHAR(64)"),
     ],
     "enterprises": [
         ("minute_limit", "INTEGER DEFAULT 60 NOT NULL"),

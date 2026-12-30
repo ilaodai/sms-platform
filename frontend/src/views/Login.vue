@@ -1,10 +1,10 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import http from '../api'
-import { login, homePath } from '../stores/auth'
+import { login, loginTotp, homePath } from '../stores/auth'
 import HeaderActions from '../components/HeaderActions.vue'
 
 const router = useRouter()
@@ -19,6 +19,39 @@ const captchaImage = ref('')
 const captchaVisible = ref(false)
 // 演示账号区域展开状态（小屏可点击标题折叠）
 const demoOpen = ref(true)
+// 已开启二次验证时的第二步状态
+const step = ref('credentials')
+const ticket = ref('')
+const totpCode = ref('')
+const totpRemaining = ref(0)
+const totpExpired = ref(false)
+const totpLoading = ref(false)
+let totpTimer = null
+
+const totpRemainingText = computed(() => {
+  const total = Math.max(0, totpRemaining.value)
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+})
+
+function stopTotpTimer() {
+  if (totpTimer) {
+    clearInterval(totpTimer)
+    totpTimer = null
+  }
+}
+
+function startTotpTimer() {
+  stopTotpTimer()
+  totpTimer = setInterval(() => {
+    totpRemaining.value = Math.max(0, totpRemaining.value - 1)
+    if (totpRemaining.value === 0) {
+      totpExpired.value = true
+      stopTotpTimer()
+    }
+  }, 1000)
+}
+
+onUnmounted(stopTotpTimer)
 
 async function loadCaptcha() {
   try {
@@ -57,14 +90,34 @@ function fill(account) {
   form.password = account.password
 }
 
+// 登录成功的收尾：普通登录与二次验证登录共用，避免两套逻辑
+function finishLogin(data) {
+  ElMessage.success(t('login.welcome', { name: data.user?.name || data.user?.username }))
+  const redirect = route.query.redirect
+  router.replace(redirect ? decodeURIComponent(redirect) : homePath())
+}
+
+// 进入二次验证步骤：保存一次性票据并开始倒计时
+function enterTotp(data) {
+  ticket.value = data.ticket || ''
+  totpCode.value = ''
+  totpRemaining.value = Number(data.expire_seconds) || 0
+  totpExpired.value = false
+  step.value = 'totp'
+  startTotpTimer()
+}
+
 async function submit() {
   await formRef.value.validate()
   loading.value = true
   try {
     const data = await login(form.username, form.password, form.captcha_id, form.captcha)
-    ElMessage.success(t('login.welcome', { name: data.user.name || data.user.username }))
-    const redirect = route.query.redirect
-    router.replace(redirect ? decodeURIComponent(redirect) : homePath())
+    // 已开启二次验证：第一步只返回票据，不能当失败处理
+    if (data?.totp_required) {
+      enterTotp(data)
+      return
+    }
+    finishLogin(data)
   } catch (error) {
     // 出现验证码相关校验失败时展示图形验证码，其余错误保持原样
     const detail = error?.response?.data?.detail || ''
@@ -75,6 +128,36 @@ async function submit() {
   } finally {
     loading.value = false
   }
+}
+
+async function submitTotp() {
+  if (totpExpired.value) return ElMessage.warning(t('login.totpExpired'))
+  if (!/^\d{6}$/.test(totpCode.value)) return ElMessage.warning(t('login.totpCodeRequired'))
+  totpLoading.value = true
+  try {
+    const data = await loginTotp(ticket.value, totpCode.value)
+    stopTotpTimer()
+    finishLogin(data)
+  } catch (error) {
+    // 后端中文提示由 http 拦截器统一弹出，这里只处理票据过期与输入复位
+    if (String(error?.response?.data?.detail || '').includes('过期')) {
+      totpExpired.value = true
+      totpRemaining.value = 0
+      stopTotpTimer()
+    }
+    totpCode.value = ''
+  } finally {
+    totpLoading.value = false
+  }
+}
+
+function backToCredentials() {
+  stopTotpTimer()
+  step.value = 'credentials'
+  ticket.value = ''
+  totpCode.value = ''
+  totpRemaining.value = 0
+  totpExpired.value = false
 }
 </script>
 
@@ -107,9 +190,10 @@ async function submit() {
 
     <section class="auth-form-side" role="main">
       <div class="auth-form">
-        <h2>{{ t('login.title') }}</h2>
-        <div class="sub">{{ t('login.subtitle') }}</div>
+        <h2>{{ step === 'totp' ? t('login.totpTitle') : t('login.title') }}</h2>
+        <div class="sub">{{ step === 'totp' ? t('login.totpSubtitle') : t('login.subtitle') }}</div>
         <el-form
+          v-if="step === 'credentials'"
           ref="formRef"
           :model="form"
           :rules="rules"
@@ -176,12 +260,46 @@ async function submit() {
             {{ t('login.submit') }}
           </el-button>
         </el-form>
-        <div class="auth-links">
+        <div v-else class="totp-step">
+          <p class="totp-hint">{{ t('login.totpHint') }}</p>
+          <el-input
+            v-model="totpCode"
+            name="totp"
+            size="large"
+            class="totp-input"
+            maxlength="6"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            :placeholder="t('login.totpCode')"
+            :aria-label="t('login.totpCode')"
+            aria-required="true"
+            :disabled="totpExpired"
+            @keyup.enter="submitTotp"
+          >
+            <template #prefix><el-icon aria-hidden="true"><Key /></el-icon></template>
+          </el-input>
+          <div class="totp-meta" :class="{ expired: totpExpired }">
+            <el-icon aria-hidden="true"><Clock /></el-icon>
+            <span>{{ totpExpired ? t('login.totpExpired') : t('login.totpExpiresIn', { time: totpRemainingText }) }}</span>
+          </div>
+          <el-button
+            type="primary"
+            class="w-full"
+            :loading="totpLoading"
+            :disabled="totpExpired"
+            style="width: 100%; height: 44px; margin-top: 6px"
+            @click="submitTotp"
+          >
+            {{ t('login.totpSubmit') }}
+          </el-button>
+          <el-button link class="totp-back" @click="backToCredentials">{{ t('login.totpBack') }}</el-button>
+        </div>
+        <div v-if="step === 'credentials'" class="auth-links">
           <span>{{ t('login.registerHint') }}<router-link to="/register" class="link">{{ t('login.register') }}</router-link></span>
           <span v-if="meta.service_phone">{{ t('login.servicePhone', { phone: meta.service_phone }) }}</span>
         </div>
 
-        <div class="demo-box">
+        <div v-if="step === 'credentials'" class="demo-box">
           <!-- 演示账号列表可折叠：桌面端不可点击，小屏可点击，键盘同样可操作 -->
           <div
             class="demo-title"
@@ -223,5 +341,37 @@ async function submit() {
   border-radius: 8px;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+.totp-hint {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-sub);
+}
+
+/* 动态码输入：等宽大字号，便于核对 6 位数字 */
+.totp-input :deep(.el-input__inner) {
+  letter-spacing: 6px;
+  font-size: 18px;
+  font-family: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+}
+
+.totp-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.totp-meta.expired {
+  color: var(--el-color-danger);
+}
+
+.totp-back {
+  width: 100%;
+  margin: 10px 0 0;
 }
 </style>

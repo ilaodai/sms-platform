@@ -51,6 +51,15 @@ function persist(data) {
   else localStorage.removeItem('sms_enterprise')
 }
 
+// 登录成功的统一收尾：账号密码直登与 TOTP 第二步共用
+function completeLogin(data) {
+  // 已开启二次验证时第一步只返回票据，此时不落库，等动态码校验通过再统一处理
+  if (data?.totp_required) return data
+  persist(data)
+  auth.loaded = true
+  return data
+}
+
 export async function login(username, password, captchaId = '', captcha = '') {
   const data = await http.post('/auth/login', {
     username,
@@ -58,9 +67,13 @@ export async function login(username, password, captchaId = '', captcha = '') {
     captcha_id: captchaId,
     captcha
   })
-  persist(data)
-  auth.loaded = true
-  return data
+  return completeLogin(data)
+}
+
+/** 二次验证第二步：票据 + 6 位动态码，成功后的处理与账号密码登录完全一致 */
+export async function loginTotp(ticket, code) {
+  const data = await http.post('/auth/login/totp', { ticket, code })
+  return completeLogin(data)
 }
 
 export async function fetchMe() {

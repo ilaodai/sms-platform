@@ -8,6 +8,9 @@ from datetime import datetime, timedelta
 
 from .config import SECRET_KEY, TOKEN_EXPIRE_HOURS
 
+# TOTP 二次验证一次性登录票据的有效期（秒）
+TOTP_TICKET_SECONDS = 300
+
 
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(8)
@@ -78,6 +81,33 @@ def create_token(user_id: int, role: str, version: int = 0) -> str:
     body = _b64encode(json.dumps(payload, separators=(",", ":")).encode())
     sig = hmac.new(SECRET_KEY.encode(), body.encode(), hashlib.sha256).digest()
     return f"{body}.{_b64encode(sig)}"
+
+
+def create_login_ticket(user_id: int, version: int, nonce: str) -> str:
+    """TOTP 二次验证的一次性登录票据：5 分钟有效，签名算法与 access token 一致。
+
+    载荷含 uid（用户）、ver（当时的 token_version，改密/强制下线后票据同时失效）；
+    jti 为一次性随机数，服务端把它写入 users.totp_ticket_nonce，校验通过后立即清空，
+    因此同一票据无法重放。票据不是 access token（typ=totp），不能用于访问业务接口。
+    """
+    payload = {
+        "uid": user_id,
+        "ver": version,
+        "jti": nonce,
+        "typ": "totp",
+        "exp": int((datetime.now() + timedelta(seconds=TOTP_TICKET_SECONDS)).timestamp()),
+    }
+    body = _b64encode(json.dumps(payload, separators=(",", ":")).encode())
+    sig = hmac.new(SECRET_KEY.encode(), body.encode(), hashlib.sha256).digest()
+    return f"{body}.{_b64encode(sig)}"
+
+
+def parse_login_ticket(ticket: str) -> dict | None:
+    """校验并解析登录票据，签名不合法/过期/类型不符时返回 None。"""
+    payload = parse_token(ticket or "")
+    if not payload or payload.get("typ") != "totp":
+        return None
+    return payload
 
 
 def parse_token(token: str) -> dict | None:

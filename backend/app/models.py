@@ -75,6 +75,11 @@ class User(Base):
     login_fail_count: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0)
+    # TOTP 二次验证：totp_secret 为 base32 密钥（setup 后暂存，enable 后才真正生效）；
+    # totp_ticket_nonce 为一次性登录票据的随机数，校验通过后立即清空，保证票据只能用一次
+    totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    totp_ticket_nonce: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
     enterprise: Mapped[Enterprise | None] = relationship(back_populates="users")
@@ -854,3 +859,26 @@ class HealthSnapshot(Base):
     # 各维度明细：[{key, label, score, max, value}]
     factors: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class LoginAudit(Base):
+    """登录审计：每次登录尝试（含失败）落一行，用于企业端/平台端排查异常登录"""
+
+    __tablename__ = "login_audits"
+    __table_args__ = (
+        Index("ix_login_audits_enterprise_created_at", "enterprise_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 失败且用户名不存在时 user_id 为空，仅记录 username
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    username: Mapped[str] = mapped_column(String(50), default="")
+    # 登录账号所属企业：企业端按租户隔离查询使用（平台管理员为空）
+    enterprise_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    ip: Mapped[str] = mapped_column(String(64), default="", index=True)
+    # 浏览器 UA，超长截断到 255
+    user_agent: Mapped[str] = mapped_column(String(255), default="")
+    success: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 失败原因：密码错误 / 账号锁定 / 验证码错误 / TOTP 错误 / 账号停用 等
+    reason: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

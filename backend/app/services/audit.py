@@ -34,6 +34,10 @@ TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 FIELD_SEP = "\x1f"
 # 并发写入冲突时的重试次数（SQLite 写串行，重试一次基本足够）
 MAX_RETRY = 3
+# 重试的指数退避基数（秒）：0.05 / 0.10 / 0.20
+BACKOFF_BASE = 0.05
+# SQLite 写冲突错误码：SQLITE_BUSY(5) 与 SQLITE_BUSY_SNAPSHOT(517)，两者都表现为 database is locked
+SQLITE_BUSY_CODES = (5, 517)
 # 断链时返回的上下文行数
 CONTEXT_SIZE = 5
 # 11 位手机号：前后不能紧邻其它数字，避免误伤订单号、编号等更长数字串
@@ -94,6 +98,19 @@ def _last_hash(db: Session) -> str:
     return db.scalar(select(OperationLog.entry_hash).order_by(OperationLog.id.desc()).limit(1)) or ""
 
 
+def _is_sqlite_busy(exc: SQLAlchemyError) -> bool:
+    """判断异常是否为 SQLite 写锁冲突（database is locked）。"""
+    orig = getattr(exc, "orig", None)
+    if getattr(orig, "sqlite_errorcode", None) in SQLITE_BUSY_CODES:
+        return True
+    return "database is locked" in str(orig or exc).lower()
+
+
+def _session_clean(db: Session) -> bool:
+    """会话里没有待写入的业务改动，回滚只会丢弃只读快照，不会丢业务数据。"""
+    return not (db.new or db.dirty or db.deleted)
+
+
 def append(
     db: Session,
     *,
@@ -110,6 +127,11 @@ def append(
 
     取链尾 entry_hash 作为 prev_hash，插入取得主键后重算 entry_hash 回写；
     并发写冲突时用 SAVEPOINT 重试，失败不污染调用方事务中的其它改动。
+
+    SQLite 特有处理：延迟事务（先 SELECT 后 INSERT）在拿到读快照后，
+    若另一连接已提交，本次事务就无法再升级为写锁（SQLITE_BUSY / BUSY_SNAPSHOT，
+    也就是日志里的 database is locked）。此时会话里若没有未提交的业务改动，
+    直接回滚丢掉旧快照再重试，避免把偶发的写锁争用放大成接口 500。
 
     detail 里的手机号在入库前先脱敏，因此参与哈希的就是脱敏后的内容，链校验不受影响。
     """
@@ -134,12 +156,17 @@ def append(
                 entry.entry_hash = compute_hash(SECRET_KEY, entry, prev_hash)
                 db.flush()
             return entry
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
             if attempt >= MAX_RETRY:
                 raise
-            logger.warning("操作日志入链失败，第 %s 次重试", attempt, exc_info=True)
-            db.expire_all()
-            time.sleep(0.02 * attempt)
+            delay = BACKOFF_BASE * (2 ** (attempt - 1))
+            if _is_sqlite_busy(exc) and _session_clean(db):
+                logger.warning("操作日志入链遇到 SQLite 写锁冲突，回滚快照后重试（第 %s 次）", attempt)
+                db.rollback()
+            else:
+                logger.warning("操作日志入链失败，%.0fms 后重试（第 %s 次）", delay * 1000, attempt, exc_info=True)
+                db.expire_all()
+            time.sleep(delay)
     raise RuntimeError("操作日志入链失败")  # pragma: no cover  理论上不可达
 
 

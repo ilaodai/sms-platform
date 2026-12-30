@@ -10,6 +10,8 @@ httpx>=0.27
 pymysql>=1.1
 # 数据库迁移管理：新库 `alembic upgrade head` 建表，存量库 `alembic stamp head` 对齐版本
 alembic>=1.13
+# TOTP 二次验证（登录动态口令，otpauth 绑定链接）
+pyotp>=2.9
 # PostgreSQL 驱动（可选，仅在 DATABASE_URL=postgresql+psycopg://... 时需要）：
 # 选 psycopg3 的 binary 包，自带 libpq、无需本机编译，比 psycopg2-binary 更容易安装
 psycopg[binary]>=3.1

@@ -63,9 +63,11 @@ def client():
     from app.services.scheduler import scheduler
 
     with TestClient(app) as test_client:
-        # 关闭后台轮询：发送、定时调度、异步导出均改为用例内手动触发
+        # 关闭后台轮询：发送、定时调度、异步导出均改为用例内手动触发。
+        # 这里直接 await 各自的 stop()（cancel + await 当前协程），确保启动期正在执行的
+        # 那一轮任务彻底跑完，不会有后台写事务在用例执行时与业务请求抢 SQLite 写锁。
         for background in (sms_engine, scheduler, export_worker):
-            background._running = False
+            test_client.portal.call(background.stop)
         yield test_client
 
 
