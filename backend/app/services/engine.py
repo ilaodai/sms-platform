@@ -329,9 +329,20 @@ class SmsEngine:
                 for message in batch:
                     message.provider = channel.provider
 
+                # 部分通道商（如漫道）要求正文自带【签名】前缀，而任务内容入库时签名已被剥离，
+                # 这里按通道能力决定是否补回，避免真实通道因缺签名被拒
+                content_prefix = ""
+                if getattr(provider, "needs_signature_prefix", False):
+                    sign_text = (campaign.signature_text or "").strip()
+                    if sign_text:
+                        content_prefix = f"【{sign_text}】"
+
                 async def send_one(message: SmsMessage):
+                    content = message.content
+                    if content_prefix and not content.startswith("【"):
+                        content = content_prefix + content
                     try:
-                        return await provider.send(message.phone, message.content, channel_config)
+                        return await provider.send(message.phone, content, channel_config)
                     except Exception as exc:  # noqa: BLE001
                         from ..providers.base import SendResult
 

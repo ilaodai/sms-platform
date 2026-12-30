@@ -153,6 +153,8 @@ class MandaoProvider(BaseProvider):
         "对接漫道 /api/send 接口，按 HMAC-SHA256 签名鉴权；"
         "content 需自带前置签名（【签名】正文），多个号码用英文逗号分隔。"
     )
+    # 漫道要求 content 自带【签名】前缀，由引擎在发送前按任务签名自动补回
+    needs_signature_prefix = True
     fields = [
         field("sn", "账号 SN", "text", True, help="供应商提供的账号序列号"),
         field("secret_key", "密钥 SecretKey", "password", True, help="供应商提供的签名密钥，仅用于本地计算签名"),

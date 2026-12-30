@@ -20,6 +20,8 @@ class BaseProvider:
     name: str = ""
     description: str = ""
     fields: list[dict] = []
+    # 是否要求正文自带【签名】前缀（如漫道）；引擎会在下发前按任务签名自动补回
+    needs_signature_prefix: bool = False
 
     async def send(self, phone: str, content: str, config: dict) -> SendResult:
         raise NotImplementedError
