@@ -26,37 +26,101 @@ const isDark = computed(() => theme.value === 'dark')
 // 顶栏标题按当前语言显示，未收录的页面回退到工作台
 const routeTitleKey = computed(() => resolveRouteTitleKey(route.path) || 'menu.console.dashboard')
 
-// key 为 i18n 文案 key，中文原文见 locales/zh-CN.js
-const navItems = [
-  { key: 'menu.console.dashboard', path: '/console/dashboard', icon: 'Odometer' },
-  { key: 'menu.console.notifications', path: '/console/notifications', icon: 'Bell', badge: true },
-  { key: 'menu.console.members', path: '/console/members', icon: 'User', perm: 'member:read' },
-  { key: 'menu.console.tagRules', path: '/console/tag-rules', icon: 'PriceTag', perm: 'member:read' },
-  { key: 'menu.console.blacklist', path: '/console/blacklist', icon: 'CircleClose', perm: 'blacklist:read' },
-  { key: 'menu.console.campaigns', path: '/console/campaigns', icon: 'ChatDotRound', match: '/console/campaigns', perm: 'campaign:read' },
-  { key: 'menu.console.records', path: '/console/records', icon: 'ChatLineSquare', perm: 'campaign:read' },
-  { key: 'menu.console.schedules', path: '/console/schedules', icon: 'Timer', perm: 'campaign:read' },
-  { key: 'menu.console.links', path: '/console/links', icon: 'Link', perm: 'campaign:read' },
-  { key: 'menu.console.inbound', path: '/console/inbound', icon: 'ChatDotSquare', perm: 'inbound:read' },
-  { key: 'menu.console.templates', path: '/console/templates', icon: 'Document', perm: 'template:read' },
-  { key: 'menu.console.materials', path: '/console/materials', icon: 'FolderOpened', perm: 'template:read' },
-  { key: 'menu.console.compliance', path: '/console/compliance', icon: 'CircleCheck', perm: 'template:read' },
-  { key: 'menu.console.signatures', path: '/console/signatures', icon: 'Postcard', perm: 'signature:read' },
-  { key: 'menu.console.billing', path: '/console/billing', icon: 'Wallet', perm: 'billing:read' },
-  { key: 'menu.console.packages', path: '/console/packages', icon: 'Present', perm: 'billing:read' },
-  { key: 'menu.console.invoices', path: '/console/invoices', icon: 'Tickets', perm: 'invoice:read' },
-  { key: 'menu.console.reports', path: '/console/reports', icon: 'TrendCharts', perm: 'report:read' },
-  { key: 'menu.console.subscriptions', path: '/console/subscriptions', icon: 'Bell', perm: 'report:read' },
-  { key: 'menu.console.downloads', path: '/console/downloads', icon: 'Download', perm: 'report:read' },
-  { key: 'menu.console.apiKeys', path: '/console/api-keys', icon: 'Key', perm: 'apikey:read' },
-  { key: 'menu.console.apiDocs', path: '/console/api-docs', icon: 'Document', perm: 'apikey:read' },
-  { key: 'menu.console.team', path: '/console/team', icon: 'UserFilled', perm: 'team:read' },
-  { key: 'menu.console.logs', path: '/console/logs', icon: 'Tickets', perm: 'log:read' },
-  { key: 'menu.console.recycle', path: '/console/recycle', icon: 'Delete', perm: 'campaign:read' },
-  { key: 'menu.console.tickets', path: '/console/tickets', icon: 'Headset', perm: 'ticket:read' }
+// 固定不参与分组的首页入口（工作台），始终排在分组最上方
+const homeItem = { key: 'menu.console.dashboard', path: '/console/dashboard', icon: 'Odometer', tier: 'simple' }
+
+// 导航按业务分组：key 为分组标题的 i18n key，中文原文见 locales/zh-CN.js；
+// 每项 tier 决定精简模式是否展示：simple 常用入口，pro 高级功能
+const navGroups = [
+  {
+    key: 'menu.groupSms',
+    items: [
+      { key: 'menu.console.sendSms', path: '/console/campaigns', icon: 'ChatDotRound', match: '/console/campaigns', perm: 'campaign:read', tier: 'simple' },
+      { key: 'menu.console.sendWizard', path: '/console/send', icon: 'MagicStick', perm: 'campaign:write', tier: 'simple' },
+      { key: 'menu.console.records', path: '/console/records', icon: 'ChatLineSquare', perm: 'campaign:read', tier: 'simple' },
+      { key: 'menu.console.templates', path: '/console/templates', icon: 'Document', perm: 'template:read', tier: 'simple' },
+      { key: 'menu.console.signatures', path: '/console/signatures', icon: 'Postcard', perm: 'signature:read', tier: 'simple' }
+    ]
+  },
+  {
+    key: 'menu.groupContacts',
+    items: [
+      { key: 'menu.console.members', path: '/console/members', icon: 'User', perm: 'member:read', tier: 'simple' },
+      { key: 'menu.console.tagRules', path: '/console/tag-rules', icon: 'PriceTag', perm: 'member:read', tier: 'simple' },
+      { key: 'menu.console.blacklist', path: '/console/blacklist', icon: 'CircleClose', perm: 'blacklist:read', tier: 'simple' }
+    ]
+  },
+  {
+    key: 'menu.groupData',
+    items: [
+      { key: 'menu.console.reports', path: '/console/reports', icon: 'TrendCharts', perm: 'report:read', tier: 'simple' },
+      { key: 'menu.console.notifications', path: '/console/notifications', icon: 'Bell', badge: true, tier: 'simple' }
+    ]
+  },
+  {
+    key: 'menu.groupAccount',
+    items: [
+      { key: 'menu.console.billing', path: '/console/billing', icon: 'Wallet', perm: 'billing:read', tier: 'simple' },
+      { key: 'menu.console.packages', path: '/console/packages', icon: 'Present', perm: 'billing:read', tier: 'simple' },
+      { key: 'menu.console.invoices', path: '/console/invoices', icon: 'Tickets', perm: 'invoice:read', tier: 'simple' },
+      { key: 'menu.console.team', path: '/console/team', icon: 'UserFilled', perm: 'team:read', tier: 'simple' },
+      { key: 'menu.console.settings', path: '/console/settings', icon: 'Setting', tier: 'simple' }
+    ]
+  },
+  {
+    key: 'menu.groupSystem',
+    items: [
+      { key: 'menu.console.schedules', path: '/console/schedules', icon: 'Timer', perm: 'campaign:read', tier: 'pro' },
+      { key: 'menu.console.links', path: '/console/links', icon: 'Link', perm: 'campaign:read', tier: 'pro' },
+      { key: 'menu.console.inbound', path: '/console/inbound', icon: 'ChatDotSquare', perm: 'inbound:read', tier: 'pro' },
+      { key: 'menu.console.materials', path: '/console/materials', icon: 'FolderOpened', perm: 'template:read', tier: 'pro' },
+      { key: 'menu.console.compliance', path: '/console/compliance', icon: 'CircleCheck', perm: 'template:read', tier: 'pro' },
+      { key: 'menu.console.subscriptions', path: '/console/subscriptions', icon: 'Bell', perm: 'report:read', tier: 'pro' },
+      { key: 'menu.console.downloads', path: '/console/downloads', icon: 'Download', perm: 'report:read', tier: 'pro' },
+      { key: 'menu.console.apiKeys', path: '/console/api-keys', icon: 'Key', perm: 'apikey:read', tier: 'pro' },
+      { key: 'menu.console.apiDocs', path: '/console/api-docs', icon: 'Document', perm: 'apikey:read', tier: 'pro' },
+      { key: 'menu.console.logs', path: '/console/logs', icon: 'Tickets', perm: 'log:read', tier: 'pro' },
+      { key: 'menu.console.recycle', path: '/console/recycle', icon: 'Delete', perm: 'campaign:read', tier: 'pro' },
+      { key: 'menu.console.tickets', path: '/console/tickets', icon: 'Headset', perm: 'ticket:read', tier: 'pro' }
+    ]
+  }
 ]
 
-const visibleNavItems = computed(() => navItems.filter((item) => can(item.perm)))
+// 精简 / 专业模式：默认精简，选择结果持久化到 localStorage
+const NAV_MODE_KEY = 'console_nav_mode'
+function readNavMode() {
+  try {
+    const saved = localStorage.getItem(NAV_MODE_KEY)
+    if (saved === 'simple' || saved === 'pro') return saved
+  } catch {
+    /* 隐私模式等场景下忽略存储异常 */
+  }
+  return 'simple'
+}
+const navMode = ref(readNavMode())
+const isPro = computed(() => navMode.value === 'pro')
+// 开关只切换菜单可见性，不触碰路由，当前页面保持不变
+const modeSwitch = computed({
+  get: () => isPro.value,
+  set: (value) => {
+    navMode.value = value ? 'pro' : 'simple'
+    try {
+      localStorage.setItem(NAV_MODE_KEY, navMode.value)
+    } catch {
+      /* 忽略存储异常 */
+    }
+  }
+})
+
+// 先按权限与当前模式过滤菜单项，过滤后没有可见项的分组整组不渲染
+const visibleGroups = computed(() =>
+  navGroups
+    .map((group) => ({
+      key: group.key,
+      items: group.items.filter((item) => can(item.perm) && (isPro.value || item.tier === 'simple'))
+    }))
+    .filter((group) => group.items.length)
+)
 const enterprise = computed(() => auth.enterprise)
 const balance = computed(() => Number(enterprise.value?.balance || 0).toFixed(2))
 const pending = computed(() => enterprise.value?.status === 'pending')
@@ -141,34 +205,40 @@ function skipToMain() {
         </div>
       </div>
       <nav class="nav-group">
-        <div class="nav-label">{{ t('menu.groupOps') }}</div>
         <router-link
-          v-for="item in visibleNavItems"
-          :key="item.path"
-          :to="item.path"
+          :to="homeItem.path"
           class="nav-item"
-          :class="{ active: isActive(item) }"
-          :aria-current="isActive(item) ? 'page' : undefined"
+          :class="{ active: isActive(homeItem) }"
+          :aria-current="isActive(homeItem) ? 'page' : undefined"
           @click="drawer = false"
         >
-          <el-icon aria-hidden="true"><component :is="item.icon" /></el-icon>
-          <span>{{ t(item.key) }}</span>
-          <span v-if="guideTip && item.path === '/console/campaigns'" class="nav-guide-dot" aria-hidden="true" :title="t('topbar.guideTip')"></span>
-          <span v-if="item.badge && unread" class="nav-badge">{{ unread > 99 ? '99+' : unread }}</span>
+          <el-icon aria-hidden="true"><component :is="homeItem.icon" /></el-icon>
+          <span>{{ t(homeItem.key) }}</span>
         </router-link>
-        <div class="nav-label">{{ t('menu.groupAccount') }}</div>
-        <router-link
-          to="/console/settings"
-          class="nav-item"
-          :class="{ active: route.path === '/console/settings' }"
-          :aria-current="route.path === '/console/settings' ? 'page' : undefined"
-          @click="drawer = false"
-        >
-          <el-icon aria-hidden="true"><Setting /></el-icon>
-          <span>{{ t('menu.console.settings') }}</span>
-        </router-link>
+        <template v-for="group in visibleGroups" :key="group.key">
+          <div class="nav-label">{{ t(group.key) }}</div>
+          <router-link
+            v-for="item in group.items"
+            :key="item.path"
+            :to="item.path"
+            class="nav-item"
+            :class="{ active: isActive(item) }"
+            :aria-current="isActive(item) ? 'page' : undefined"
+            @click="drawer = false"
+          >
+            <el-icon aria-hidden="true"><component :is="item.icon" /></el-icon>
+            <span>{{ t(item.key) }}</span>
+            <span v-if="guideTip && item.path === '/console/campaigns'" class="nav-guide-dot" aria-hidden="true" :title="t('topbar.guideTip')"></span>
+            <span v-if="item.badge && unread" class="nav-badge">{{ unread > 99 ? '99+' : unread }}</span>
+          </router-link>
+        </template>
       </nav>
       <div class="sidebar-foot">
+        <!-- 精简 / 专业模式开关：折叠时只保留 switch，文字隐藏 -->
+        <div class="mode-switch" :class="{ compact: collapsed }" :title="t('menu.modeTip')">
+          <span v-if="!collapsed" class="mode-switch-label">{{ isPro ? t('menu.modePro') : t('menu.modeSimple') }}</span>
+          <el-switch v-model="modeSwitch" size="small" :aria-label="t('menu.modeTip')" />
+        </div>
         <div class="side-user">
           <div class="avatar" aria-hidden="true">{{ (auth.user?.name || 'U').slice(0, 1) }}</div>
           <div class="side-user-info">
@@ -211,7 +281,7 @@ function skipToMain() {
             type="primary"
             size="default"
             :aria-label="t('topbar.newCampaign')"
-            @click="router.push('/console/campaigns/create')"
+            @click="router.push(isPro ? '/console/campaigns/create' : '/console/send')"
           >
             <el-icon aria-hidden="true"><Promotion /></el-icon><span class="btn-text">{{ t('topbar.newCampaign') }}</span>
             <span v-if="guideTip" class="btn-guide-dot" aria-hidden="true" :title="t('topbar.guideTip')"></span>
@@ -261,6 +331,27 @@ function skipToMain() {
 </template>
 
 <style scoped>
+/* 精简 / 专业模式开关：位于侧栏底部用户信息上方 */
+.mode-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 8px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mode-switch.compact {
+  justify-content: center;
+}
+
+.mode-switch-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .nav-badge {
   margin-left: auto;
   min-width: 18px;

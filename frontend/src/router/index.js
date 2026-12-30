@@ -22,6 +22,7 @@ const routes = [
       { path: 'campaigns', component: () => import('../views/console/Campaigns.vue'), meta: { title: '短信任务', perm: 'campaign:read' } },
       { path: 'campaigns/create', component: () => import('../views/console/CampaignCreate.vue'), meta: { title: '新建群发任务', perm: 'campaign:write' } },
       { path: 'campaigns/:id', component: () => import('../views/console/CampaignDetail.vue'), meta: { title: '任务详情', perm: 'campaign:read' } },
+      { path: 'send', component: () => import('../views/console/SendWizard.vue'), meta: { title: '发送向导', perm: 'campaign:write' } },
       { path: 'records', component: () => import('../views/console/Records.vue'), meta: { title: '发送记录', perm: 'campaign:read' } },
       { path: 'schedules', component: () => import('../views/console/Schedules.vue'), meta: { title: '周期任务', perm: 'campaign:read' } },
       { path: 'links', component: () => import('../views/console/Links.vue'), meta: { title: '短链管理', perm: 'campaign:read' } },

@@ -60,6 +60,7 @@ const TITLE_KEYS = {
   '/console/blacklist': 'menu.console.blacklist',
   '/console/campaigns': 'menu.console.campaigns',
   '/console/campaigns/create': 'menu.console.campaignCreate',
+  '/console/send': 'menu.console.sendWizard',
   '/console/records': 'menu.console.records',
   '/console/schedules': 'menu.console.schedules',
   '/console/links': 'menu.console.links',
