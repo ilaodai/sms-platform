@@ -181,6 +181,8 @@ class ChannelIn(BaseModel):
     status: str = "enabled"
     is_default: bool = False
     remark: str = ""
+    # 通道归属企业：为空表示平台级通道（全部企业可用），传值即平台代企业绑定
+    enterprise_id: int | None = None
 
 
 class WordIn(BaseModel):

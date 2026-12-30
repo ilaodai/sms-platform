@@ -55,6 +55,8 @@ PATH_MODULES = {
     "api-docs": "apikey",
     "billing": "billing",
     "packages": "billing",
+    # 企业自助绑定短信通道：复用计费权限（读看列表、写做绑定/改配置/测发送）
+    "channels": "billing",
     "invoices": "invoice",
     "reports": "report",
     "schedules": "campaign",

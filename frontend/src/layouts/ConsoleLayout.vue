@@ -79,6 +79,7 @@ const navGroups = [
       { key: 'menu.console.downloads', path: '/console/downloads', icon: 'Download', perm: 'report:read', tier: 'pro' },
       { key: 'menu.console.apiKeys', path: '/console/api-keys', icon: 'Key', perm: 'apikey:read', tier: 'pro' },
       { key: 'menu.console.apiDocs', path: '/console/api-docs', icon: 'Document', perm: 'apikey:read', tier: 'pro' },
+      { key: 'menu.console.channels', path: '/console/channels', icon: 'Connection', perm: 'billing:read', tier: 'pro' },
       { key: 'menu.console.logs', path: '/console/logs', icon: 'Tickets', perm: 'log:read', tier: 'pro' },
       { key: 'menu.console.recycle', path: '/console/recycle', icon: 'Delete', perm: 'campaign:read', tier: 'pro' },
       { key: 'menu.console.tickets', path: '/console/tickets', icon: 'Headset', perm: 'ticket:read', tier: 'pro' }

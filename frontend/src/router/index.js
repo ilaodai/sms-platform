@@ -39,6 +39,7 @@ const routes = [
       { path: 'downloads', component: () => import('../views/console/Downloads.vue'), meta: { title: '下载中心', perm: 'report:read' } },
       { path: 'api-keys', component: () => import('../views/console/ApiKeys.vue'), meta: { title: '开放接口', perm: 'apikey:read' } },
       { path: 'api-docs', component: () => import('../views/console/ApiDocs.vue'), meta: { title: '接口文档', perm: 'apikey:read' } },
+      { path: 'channels', component: () => import('../views/console/Channels.vue'), meta: { title: '通道绑定', perm: 'billing:read' } },
       { path: 'team', component: () => import('../views/console/Team.vue'), meta: { title: '子账号管理', perm: 'team:read' } },
       { path: 'logs', component: () => import('../views/console/Logs.vue'), meta: { title: '操作日志', perm: 'log:read' } },
       { path: 'recycle', component: () => import('../views/console/Recycle.vue'), meta: { title: '回收站', perm: 'campaign:read' } },

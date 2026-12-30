@@ -77,6 +77,7 @@ const TITLE_KEYS = {
   '/console/downloads': 'menu.console.downloads',
   '/console/api-keys': 'menu.console.apiKeys',
   '/console/api-docs': 'menu.console.apiDocs',
+  '/console/channels': 'menu.console.channels',
   '/console/team': 'menu.console.team',
   '/console/logs': 'menu.console.logs',
   '/console/recycle': 'menu.console.recycle',

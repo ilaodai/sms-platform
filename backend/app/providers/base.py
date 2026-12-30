@@ -49,7 +49,7 @@ def register(provider_cls):
 
 
 def get_provider(code: str) -> BaseProvider:
-    from . import aliyun, generic, mock, tencent  # noqa: F401  确保适配器注册
+    from . import aliyun, generic, mandao, mock, tencent  # noqa: F401  确保适配器注册
 
     provider = registry.get(code)
     if not provider:
@@ -58,6 +58,6 @@ def get_provider(code: str) -> BaseProvider:
 
 
 def list_providers() -> list[dict]:
-    from . import aliyun, generic, mock, tencent  # noqa: F401
+    from . import aliyun, generic, mandao, mock, tencent  # noqa: F401
 
     return [p.meta() for p in registry.values()]

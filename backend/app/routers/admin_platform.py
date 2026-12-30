@@ -76,6 +76,7 @@ from ..services.notify_templates import (
     update_template,
 )
 from ..services.reconcile import balance_baselines, report_dict, run_and_save, write_balance_baselines
+from ..services.secrets import decrypt_config, encrypt_config, merge_masked_config
 from ..services.settings import all_settings, get_setting, set_setting
 from ..utils import paginate, to_cent, yuan
 
@@ -114,10 +115,47 @@ class ReconcileBaselineIn(BaseModel):
 
 
 # ---------------- 短信通道 ----------------
+def _clear_default_channel(db: Session, enterprise_id: int | None, exclude_id: int | None = None) -> None:
+    """把同一归属范围内（平台级或同一企业）的其他通道取消默认。"""
+    query = db.query(Channel)
+    if enterprise_id is None:
+        query = query.filter(Channel.enterprise_id.is_(None))
+    else:
+        query = query.filter(Channel.enterprise_id == enterprise_id)
+    if exclude_id:
+        query = query.filter(Channel.id != exclude_id)
+    query.update({Channel.is_default: False})
+
+
+def _enterprise_name(db: Session, enterprise_id: int | None) -> str:
+    if not enterprise_id:
+        return ""
+    enterprise = db.get(Enterprise, enterprise_id)
+    return enterprise.name if enterprise else ""
+
+
 @router.get("/channels")
-def list_channels(_: User = Depends(get_admin), db: Session = Depends(get_db)):
-    items = db.scalars(select(Channel).order_by(Channel.is_default.desc(), Channel.id)).all()
-    return [channel_dict(i) for i in items]
+def list_channels(
+    enterprise_id: int | None = None,
+    _: User = Depends(get_admin),
+    db: Session = Depends(get_db),
+):
+    """通道列表：不传 enterprise_id 返回全部（平台级 + 企业级）。"""
+    query = select(Channel)
+    if enterprise_id is not None:
+        query = query.where(Channel.enterprise_id == enterprise_id)
+    items = db.scalars(query.order_by(Channel.is_default.desc(), Channel.id)).all()
+    enterprise_ids = {item.enterprise_id for item in items if item.enterprise_id}
+    names = {
+        row.id: row.name
+        for row in db.scalars(select(Enterprise).where(Enterprise.id.in_(enterprise_ids or {0})))
+    }
+    rows = []
+    for item in items:
+        row = channel_dict(item)
+        row["enterprise_name"] = names.get(item.enterprise_id, "")
+        rows.append(row)
+    return rows
 
 
 @router.get("/channels/stats")
@@ -174,12 +212,17 @@ def create_channel(
     admin: User = Depends(get_admin),
     db: Session = Depends(get_db),
 ):
+    # 平台代企业绑定：给了企业就必须存在，否则按平台级通道处理
+    if payload.enterprise_id is not None and db.get(Enterprise, payload.enterprise_id) is None:
+        raise HTTPException(status_code=404, detail="企业不存在")
     if payload.is_default:
-        db.query(Channel).update({Channel.is_default: False})
+        _clear_default_channel(db, payload.enterprise_id)
     channel = Channel(
         name=payload.name,
         provider=payload.provider,
-        config=payload.config,
+        enterprise_id=payload.enterprise_id,
+        # 密钥类配置落库前加密
+        config=encrypt_config(payload.config),
         status=payload.status,
         is_default=payload.is_default,
         remark=payload.remark,
@@ -187,7 +230,9 @@ def create_channel(
     db.add(channel)
     log(db, admin, "新建短信通道", target=channel.name, detail=channel.provider)
     db.commit()
-    return channel_dict(channel)
+    row = channel_dict(channel)
+    row["enterprise_name"] = _enterprise_name(db, channel.enterprise_id)
+    return row
 
 
 @router.put("/channels/{channel_id}")
@@ -200,11 +245,19 @@ def update_channel(
     channel = db.get(Channel, channel_id)
     if not channel:
         raise HTTPException(status_code=404, detail="通道不存在")
+    # enterprise_id 未出现在请求体时保持原归属，兼容既有前端表单
+    enterprise_id = (
+        payload.enterprise_id if "enterprise_id" in payload.model_fields_set else channel.enterprise_id
+    )
+    if enterprise_id is not None and db.get(Enterprise, enterprise_id) is None:
+        raise HTTPException(status_code=404, detail="企业不存在")
     if payload.is_default:
-        db.query(Channel).update({Channel.is_default: False})
+        _clear_default_channel(db, enterprise_id, exclude_id=channel.id)
     channel.name = payload.name
     channel.provider = payload.provider
-    channel.config = payload.config
+    channel.enterprise_id = enterprise_id
+    # 前端未修改密钥时回传的是掩码，需保留原密文
+    channel.config = encrypt_config(merge_masked_config(payload.config, channel.config))
     channel.status = payload.status
     channel.is_default = payload.is_default
     channel.remark = payload.remark
@@ -214,7 +267,9 @@ def update_channel(
         channel.disabled_reason = ""
     log(db, admin, "修改短信通道", target=channel.name)
     db.commit()
-    return channel_dict(channel)
+    row = channel_dict(channel)
+    row["enterprise_name"] = _enterprise_name(db, channel.enterprise_id)
+    return row
 
 
 @router.delete("/channels/{channel_id}")
@@ -245,7 +300,10 @@ async def test_channel(
     if not channel:
         raise HTTPException(status_code=404, detail="通道不存在")
     provider = get_provider(channel.provider)
-    result = await provider.send(payload.phone, "【测试】通道连通性测试短信，请忽略。", channel.config or {})
+    # 配置中的密钥已加密落库，发送前解密
+    result = await provider.send(
+        payload.phone, "【测试】通道连通性测试短信，请忽略。", decrypt_config(channel.config)
+    )
     log(
         db,
         admin,
@@ -257,6 +315,7 @@ async def test_channel(
     return {
         "success": result.success,
         "provider_msg_id": result.provider_msg_id,
+        "error_code": result.error_code,
         "error_msg": result.error_msg,
     }
 

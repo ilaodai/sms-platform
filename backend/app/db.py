@@ -168,6 +168,8 @@ COLUMN_PATCHES = {
     "channels": [
         ("fail_streak", "INTEGER DEFAULT 0 NOT NULL"),
         ("disabled_reason", "VARCHAR(200) DEFAULT '' NOT NULL"),
+        # 与 alembic 0015 保持一致：通道归属企业，NULL 表示平台级通道
+        ("enterprise_id", "INTEGER"),
     ],
     "members": [
         ("level", "VARCHAR(20) DEFAULT '普通会员' NOT NULL"),
@@ -232,6 +234,8 @@ INDEX_PATCHES = [
     ("ix_members_deleted_at", "members", "deleted_at"),
     ("ix_sms_templates_deleted_at", "sms_templates", "deleted_at"),
     ("ix_inbound_messages_handled", "inbound_messages", "handled"),
+    # 通道企业归属索引：历史库由 COLUMN_PATCHES 补列，索引在此补齐
+    ("ix_channels_enterprise_id", "channels", "enterprise_id"),
 ]
 
 

@@ -145,6 +145,8 @@ onMounted(load)
         </div>
         <div class="channel-meta">
           <span v-if="row.is_default" class="chip blue">{{ t('admin.channels.defaultChip') }}</span>
+          <!-- 通道归属：空为企业列表外的平台级通道，否则显示归属企业名 -->
+          <span class="chip">{{ row.enterprise_id ? `${t('admin.channels.enterpriseChip')}·${row.enterprise_name || row.enterprise_id}` : t('admin.channels.platformChip') }}</span>
           <span class="chip">{{ row.config?.sign_name || row.config?.template_code || row.provider }}</span>
           <span class="chip">{{ t('admin.channels.successRateParam', { value: row.config?.success_rate ?? '—' }) }}</span>
         </div>
@@ -193,6 +195,7 @@ onMounted(load)
           </el-select>
           <div class="small muted" style="margin-top: 4px">{{ currentProvider?.description }}</div>
         </el-form-item>
+        <div class="small muted" style="margin: -6px 0 12px 110px">{{ t('admin.channels.maskedHint') }}</div>
         <el-form-item v-for="field in currentProvider?.fields || []" :key="field.key" :label="field.label">
           <el-select
             v-if="field.type === 'select'"

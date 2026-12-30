@@ -15,6 +15,7 @@ from .compliance import freq_limit_hours, recently_sent_phones
 from .maintenance import cleanup_history
 from .notifications import maybe_auto_recharge, maybe_low_balance
 from .recipients import build_content, resolve_members
+from .secrets import decrypt_config
 from .settings import get_setting, int_setting, send_window_status
 
 logger = logging.getLogger("sms.engine")
@@ -124,11 +125,21 @@ class SmsEngine:
             db.commit()
 
     def _channel_candidates(self, db, campaign: Campaign) -> list[Channel]:
-        """返回可用通道列表，任务指定通道优先，其余用于故障切换。"""
+        """返回可用通道列表，任务指定通道优先，其余用于故障切换。
+
+        通道范围：本企业专属通道 + 平台级通道（enterprise_id 为空），
+        企业级通道不会串到其他企业；排序仍为默认通道优先。
+        """
         candidates = list(
             db.scalars(
                 select(Channel)
-                .where(Channel.status == "enabled")
+                .where(
+                    Channel.status == "enabled",
+                    or_(
+                        Channel.enterprise_id == campaign.enterprise_id,
+                        Channel.enterprise_id.is_(None),
+                    ),
+                )
                 .order_by(Channel.is_default.desc(), Channel.id)
             ).all()
         )
@@ -247,6 +258,8 @@ class SmsEngine:
                     return
                 channel = channels[channel_index]
                 provider = get_provider(channel.provider)
+                # 通道密钥落库时已加密，发送前解密为本轮配置（每批解密一次）
+                channel_config = decrypt_config(channel.config or {})
                 batch = db.scalars(
                     select(SmsMessage)
                     .where(
@@ -318,7 +331,7 @@ class SmsEngine:
 
                 async def send_one(message: SmsMessage):
                     try:
-                        return await provider.send(message.phone, message.content, channel.config or {})
+                        return await provider.send(message.phone, message.content, channel_config)
                     except Exception as exc:  # noqa: BLE001
                         from ..providers.base import SendResult
 

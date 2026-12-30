@@ -27,6 +27,7 @@ from .models import (
 )
 from .deps import ADMIN_ROLE_LABELS, ROLE_LABELS, admin_role_of, team_role
 from .services.scope import scope_summary
+from .services.secrets import mask_config
 from .services.sla import remaining_minutes as sla_remaining_minutes
 from .utils import yuan
 
@@ -224,7 +225,10 @@ def channel_dict(item: Channel) -> dict:
         "id": item.id,
         "name": item.name,
         "provider": item.provider,
-        "config": item.config or {},
+        # NULL 表示平台级通道，非空为企业专属通道
+        "enterprise_id": item.enterprise_id,
+        # 密钥类配置只返回掩码，明文不出网关
+        "config": mask_config(item.config),
         "status": item.status,
         "is_default": item.is_default,
         "fail_streak": item.fail_streak or 0,

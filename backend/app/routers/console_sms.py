@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db, now
@@ -13,6 +13,7 @@ from ..serializers import campaign_dict, message_dict, signature_dict, template_
 from ..services.compliance import blacklist_phones, freq_limit_hours
 from ..services.content_check import check_content, warned_items
 from ..services.recipients import build_content, estimate, resolve_recipients
+from ..services.secrets import decrypt_config
 from ..services.sensitive import check_text
 from ..services.settings import audit_levels, is_audit_required
 from ..utils import (
@@ -318,7 +319,11 @@ async def test_send_template(
         raise HTTPException(status_code=400, detail="请先申请并审核通过短信签名")
     channel = db.scalars(
         select(Channel)
-        .where(Channel.status == "enabled")
+        .where(
+            Channel.status == "enabled",
+            # 只用本企业通道或平台级通道，避免串到别的企业的通道
+            or_(Channel.enterprise_id == enterprise.id, Channel.enterprise_id.is_(None)),
+        )
         .order_by(Channel.is_default.desc(), Channel.id)
         .limit(1)
     ).first()
@@ -328,7 +333,8 @@ async def test_send_template(
     body = render_content(template.content, defaults=payload.variable_values)
     content = f"【{signature.content}】{body}"
     provider = get_provider(channel.provider)
-    result = await provider.send(phone, content, channel.config or {})
+    # 通道密钥加密落库，发送前解密
+    result = await provider.send(phone, content, decrypt_config(channel.config))
     message = SmsMessage(
         campaign_id=None,
         enterprise_id=enterprise.id,

@@ -251,6 +251,8 @@ class Channel(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(50))
     provider: Mapped[str] = mapped_column(String(30), default="mock")
+    # 所属企业：NULL 为平台级通道（全部企业可用），非空为企业专属通道（仅本企业使用）
+    enterprise_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     config: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="enabled")
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
