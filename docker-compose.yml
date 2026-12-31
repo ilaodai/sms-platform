@@ -114,5 +114,34 @@ services:
       retries: 12
     restart: unless-stopped
 
+  # ---------------------- 可选：PostgreSQL（推荐生产使用） ----------------------
+  # 启用：docker compose --profile postgres up -d
+  # 同时把 .env 的 DATABASE_URL 改成：
+  #   postgresql+psycopg://sms:${POSTGRES_PASSWORD}@postgres:5432/sms
+  # 注意：服务名必须是 postgres（容器内 DNS），端口 5432 不要对外暴露。
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16-alpine
+    container_name: sms-postgres
+    environment:
+      POSTGRES_DB: sms
+      POSTGRES_USER: sms
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sms_pg_pwd}
+      TZ: Asia/Shanghai
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sms -d sms"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   mysql-data:
+  pg-data:
