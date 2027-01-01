@@ -106,7 +106,8 @@ const TITLE_KEYS = {
   '/admin/settings': 'menu.admin.settings',
   '/admin/backups': 'menu.admin.backups',
   '/admin/notify-templates': 'menu.admin.notifyTemplates',
-  '/admin/admins': 'menu.admin.admins'
+  '/admin/admins': 'menu.admin.admins',
+  '/admin/account': 'menu.admin.account'
 }
 
 // 带参数的路由无法直接查表，用正则匹配

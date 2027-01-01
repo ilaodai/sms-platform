@@ -12,6 +12,10 @@ export default {
     login: 'Sign in',
     register: 'Sign up'
   },
+  // Global security prompts
+  security: {
+    mustChangePassword: 'The built-in default password is still in use. Change your password before using other pages.'
+  },
   common: {
     save: 'Save',
     cancel: 'Cancel',
@@ -178,7 +182,8 @@ export default {
       settings: 'System Settings',
       backups: 'Backup & Restore',
       notifyTemplates: 'Notification Templates',
-      admins: 'Admins'
+      admins: 'Admins',
+      account: 'Account Settings'
     }
   },
   // Send wizard (three steps: recipients → content → confirm)
@@ -2316,6 +2321,24 @@ export default {
       formPassword: 'Initial password',
       passwordPlaceholder: 'At least 8 characters with letters and digits',
       submit: 'Create'
+    },
+    // Platform admin account settings (password change; forced here when the default password is still in use)
+    account: {
+      title: 'Account settings',
+      subtitle: 'Manage the login password of the current platform admin',
+      profileTitle: 'Account',
+      username: 'Login account',
+      role: 'Role',
+      lastLogin: 'Last login',
+      profileHint: 'To change another admin role or reset its password, go to "Admin accounts".',
+      passwordTitle: 'Change login password',
+      oldPassword: 'Current password',
+      oldPasswordPlaceholder: 'Current login password',
+      newPassword: 'New password',
+      newPasswordPlaceholder: 'At least 8 characters with letters and digits',
+      confirmPassword: 'Confirm password',
+      confirmPlaceholder: 'Enter the new password again',
+      savePassword: 'Save new password'
     },
     enterpriseDetail: {
       industryEmpty: 'Industry not filled',

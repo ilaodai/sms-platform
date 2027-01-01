@@ -55,7 +55,7 @@ from ..serializers import (
 )
 from ..security import hash_password, validate_password
 from ..services import audit, observability
-from ..services.alerts import send_alert
+from ..services.alerts import alert_config, deliver_alert, send_alert
 from ..services.cache import report_cache
 from ..services.engine import engine as sms_engine
 from ..services.mailer import send_email_result
@@ -1159,6 +1159,35 @@ def test_alert(admin: User = Depends(get_admin), db: Session = Depends(get_db)):
     log(db, admin, "发送测试告警")
     db.commit()
     return {"message": "测试告警已生成，推送结果请查看告警中心"}
+
+
+@router.get("/alerts/channels-test")
+def test_alert_channels(admin: User = Depends(get_admin), db: Session = Depends(get_db)):
+    """外部告警通道自检（仅超级管理员）：立即推送一条测试告警并返回各通道结果。
+
+    上线时用它确认 ALERT_ENABLED / ALERT_WEBHOOK_URL / ALERT_SMTP_* 是否真的通，
+    返回值里每个通道给出 sent（成功）/ skipped（未配置）/ failed（含失败原因）。
+    """
+    if admin_role_of(admin) != "owner":
+        raise HTTPException(status_code=403, detail="仅超级管理员可执行外部告警通道自检")
+    channels = deliver_alert(
+        "info",
+        "外部告警通道自检",
+        "这是一条来自「告警通道自检」接口的测试告警，收到即表示通道配置可用，请忽略。",
+        extra={"来源": "管理端自检", "时间": now().strftime("%Y-%m-%d %H:%M:%S")},
+    )
+    log(
+        db,
+        admin,
+        "外部告警通道自检",
+        detail="；".join(f"{name}:{item.get('status')}" for name, item in channels.items()),
+    )
+    db.commit()
+    return {
+        "enabled": alert_config()["enabled"],
+        "message": "自检完成，请按各通道结果确认配置（sent 成功 / skipped 未配置 / failed 失败）",
+        "channels": channels,
+    }
 
 
 @router.delete("/alerts/{item_id}")

@@ -60,7 +60,9 @@ const navGroups = [
       { key: 'menu.admin.settings', path: '/admin/settings', icon: 'Tools', module: 'setting' },
       { key: 'menu.admin.backups', path: '/admin/backups', icon: 'FolderOpened', module: 'setting' },
       { key: 'menu.admin.notifyTemplates', path: '/admin/notify-templates', icon: 'Message', module: 'setting' },
-      { key: 'menu.admin.admins', path: '/admin/admins', icon: 'Avatar', module: 'admin_account' }
+      { key: 'menu.admin.admins', path: '/admin/admins', icon: 'Avatar', module: 'admin_account' },
+      // 账号设置：当前管理员的改密入口（生产环境默认口令登录会被强制跳到这里）
+      { key: 'menu.admin.account', path: '/admin/account', icon: 'User' }
     ]
   }
 ]

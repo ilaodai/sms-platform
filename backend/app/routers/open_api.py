@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db, now
 from ..deps import log
 from ..models import ApiCallLog, ApiKey, Campaign, Enterprise, Signature, SmsMessage
+from ..security import api_key_prefix, hash_api_key
 from ..serializers import fmt
 from ..services.compliance import freq_limit_hours
 from ..services.recipients import estimate, resolve_recipients
@@ -43,9 +44,17 @@ def api_auth(
 ) -> tuple[ApiKey, Enterprise]:
     if not x_api_key:
         raise HTTPException(status_code=401, detail="缺少 X-Api-Key 请求头")
-    key = db.scalar(select(ApiKey).where(ApiKey.access_key == x_api_key.strip()))
+    raw = x_api_key.strip()
+    digest = hash_api_key(raw)
+    # 按哈希查询鉴权；同时带上明文值以兼容尚未迁移的历史记录（命中后就地转成哈希存储）
+    key = db.scalar(select(ApiKey).where(ApiKey.key_hash.in_([digest, raw])))
     if not key or key.status != "enabled":
         raise HTTPException(status_code=401, detail="API Key 无效或已停用")
+    if key.key_hash != digest:
+        # 历史明文记录：首次凭明文鉴权成功后立即改存哈希，明文随后不再落库
+        key.key_hash = digest
+        key.key_prefix = api_key_prefix(raw)
+        db.commit()
     enterprise = db.get(Enterprise, key.enterprise_id)
     if not enterprise:
         raise HTTPException(status_code=403, detail="企业信息不存在")

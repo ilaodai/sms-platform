@@ -56,13 +56,23 @@ RUN pip install -r backend/requirements.txt
 # 只复制运行所需的 app 包（tests/scripts 等不进镜像）
 COPY backend/app ./backend/app
 
+# Alembic 迁移脚本与配置：启动期迁移引导（app/migrate.py）依赖它们。
+# 缺少这两个路径时会退回到 create_all + COLUMN_PATCHES 补列的老路，结构不可维护。
+COPY backend/alembic ./backend/alembic
+COPY backend/alembic.ini ./backend/alembic.ini
+
+# 容器入口：先执行数据库迁移引导，成功后再拉起 uvicorn（见 deploy/entrypoint.sh）
+COPY deploy/entrypoint.sh ./deploy/entrypoint.sh
+
 # 前端静态资源：必须与 /app/backend 同级，见文件头目录约定
 COPY --from=web /app/frontend/dist ./frontend/dist
 
 # 非 root 运行：固定 uid 10001，便于宿主机挂载目录 chown 10001:10001 后直接可写
+# 入口脚本必须对 uid 10001 可执行（下面 chmod +x 并 chown 到 appuser）
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser \
  && mkdir -p /app/backend/data \
- && chown -R appuser:appuser /app/backend/data
+ && chmod +x /app/deploy/entrypoint.sh \
+ && chown -R appuser:appuser /app/backend/data /app/deploy
 
 USER appuser
 WORKDIR /app/backend
@@ -75,9 +85,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
 
 # 多 worker / 多实例启动方式（调度器、导出队列、验证码、启动补列均已做跨进程互斥，
 # 见 app/services/locks.py 的 service_locks 表；通知类任务不加锁）：
-#   CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
-# 也可用环境变量 WEB_CONCURRENCY=2 声明进程数（写在 .env / docker-compose.yml）。
+#   在 deploy/entrypoint.sh 末尾给 uvicorn 追加 --workers 2，
+#   或用环境变量 WEB_CONCURRENCY=2 声明进程数（写在 .env / docker-compose.yml）。
 # 注意：SQLite 下多 worker 写并发能力有限，建议改用 PostgreSQL；
 # app/db.py 在 SQLite + 多 worker 启动时会打印警告，不阻断启动。
-# 监听端口优先取 $PORT（PaaS 注入），本地/compose 未设时回落到 8000
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+#
+# 入口：deploy/entrypoint.sh 先跑 `python -m app.migrate`（全新库/存量库 stamp head、
+# 落后库 upgrade head），迁移失败直接非零退出，绝不会以结构不一致的状态启动。
+# 监听端口优先取 $PORT（PaaS 注入），本地/compose 未设时回落到 8000（在入口脚本里处理）。
+CMD ["/app/deploy/entrypoint.sh"]

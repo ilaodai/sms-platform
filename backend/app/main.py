@@ -57,8 +57,9 @@ from .routers import (
     public,
     short,
 )
-from .models import ApiCallLog, ApiKey
-from .seed import seed_if_empty
+from .models import ApiCallLog, ApiKey, User
+from .security import hash_api_key, verify_password
+from .seed import DEFAULT_ADMIN_PASSWORD, seed_if_empty
 from .services import locks, observability
 from .services.engine import engine as sms_engine
 from .services.exports import worker as export_worker
@@ -69,6 +70,25 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("sms")
 
 FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
+
+
+def warn_default_admin_password() -> None:
+    """生产环境启动自检：平台超管仍是内置默认口令时打一条 CRITICAL 中文告警。
+
+    只提示不阻断启动（改密顺序不当会把运维锁在门外），登录后前端会强制跳转账号设置改密。
+    """
+    if not IS_PRODUCTION:
+        return
+    try:
+        with SessionLocal() as db:
+            admin = db.scalar(select(User).where(User.username == "admin"))
+            if admin and verify_password(DEFAULT_ADMIN_PASSWORD, admin.password_hash):
+                logger.critical(
+                    "【安全告警】平台超级管理员 admin 仍在使用内置默认口令，生产环境禁止使用默认口令上线："
+                    "请立即登录并按提示修改为强口令（也可用 ADMIN_PASSWORD 环境变量指定初始口令后重新初始化）。"
+                )
+    except Exception:  # noqa: BLE001  自检失败不阻断启动
+        logger.warning("启动口令自检失败（已忽略）", exc_info=True)
 
 
 @asynccontextmanager
@@ -85,6 +105,7 @@ async def lifespan(app: FastAPI):
                 logger.warning("种子数据初始化失败（可能已由其他进程完成），继续启动", exc_info=True)
         else:
             logger.info("其他进程正在初始化种子数据，本进程跳过")
+    warn_default_admin_password()
     await sms_engine.start()
     await scheduler.start()
     await export_worker.start()
@@ -190,10 +211,15 @@ def _write_api_call_log(scope: dict, status_code: int) -> None:
             key.decode("latin-1").lower(): value.decode("latin-1")
             for key, value in scope.get("headers") or []
         }
-        access_key = headers.get("x-api-key", "")
+        access_key = headers.get("x-api-key", "").strip()
         with SessionLocal() as db:
             key = (
-                db.scalar(select(ApiKey).where(ApiKey.access_key == access_key))
+                # 密钥只存哈希：按摘要查询，同时兼容尚未迁移的历史明文记录
+                db.scalar(
+                    select(ApiKey).where(
+                        ApiKey.key_hash.in_([hash_api_key(access_key), access_key])
+                    )
+                )
                 if access_key
                 else None
             )

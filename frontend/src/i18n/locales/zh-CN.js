@@ -14,6 +14,10 @@ export default {
     register: '申请入驻'
   },
   // 通用按钮文案：供各页面按需接入，未接入的页面保持原中文
+  // 安全相关的全局提示
+  security: {
+    mustChangePassword: '当前仍在使用内置默认口令，请先修改登录密码后再使用其它页面'
+  },
   common: {
     save: '保存',
     cancel: '取消',
@@ -182,7 +186,8 @@ export default {
       settings: '系统设置',
       backups: '备份与恢复',
       notifyTemplates: '通知模板',
-      admins: '管理员账号'
+      admins: '管理员账号',
+      account: '账号设置'
     }
   },
   // 发送向导（三步：选收件人 → 写内容 → 确认发送）
@@ -2313,8 +2318,7 @@ export default {
     },
     admins: {
       title: '管理员账号',
-      subtitle: '按角色分配模块权限：超级管理员拥有全部权限，运营/客服/财务仅可访问授权模块',
-      create: '新增管理员',
+      subtitle: '按角色分配模块权限：超级管理员拥有全部权限，运营/客服/财务仅可访问授权模块',      create: '新增管理员',
       createTitle: '新增管理员',
       colAccount: '账号',
       colRole: '角色',
@@ -2331,6 +2335,24 @@ export default {
       formPassword: '初始密码',
       passwordPlaceholder: '至少 8 位，含字母和数字',
       submit: '创建'
+    },
+    // 平台管理员账号设置（改密；生产环境默认口令登录会被强制跳到这里）
+    account: {
+      title: '账号设置',
+      subtitle: '维护当前平台管理员的登录密码与账号安全',
+      profileTitle: '账号信息',
+      username: '登录账号',
+      role: '角色',
+      lastLogin: '最近登录',
+      profileHint: '如需调整其它管理员的角色或重置其密码，请前往「管理员账号」。',
+      passwordTitle: '修改登录密码',
+      oldPassword: '原密码',
+      oldPasswordPlaceholder: '当前登录密码',
+      newPassword: '新密码',
+      newPasswordPlaceholder: '至少 8 位，含字母和数字',
+      confirmPassword: '确认密码',
+      confirmPlaceholder: '再次输入新密码',
+      savePassword: '保存新密码'
     },
     enterpriseDetail: {
       industryEmpty: '未填写行业',

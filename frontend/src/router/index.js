@@ -2,7 +2,7 @@ import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../api'
-import { adminPerms, applyImpersonation, auth, can, fetchMe, homePath } from '../stores/auth'
+import { adminPerms, applyImpersonation, auth, can, fetchMe, homePath, mustChangeRedirect } from '../stores/auth'
 import i18n, { setDocumentTitle } from '../i18n'
 
 const routes = [
@@ -78,7 +78,9 @@ const routes = [
       { path: 'settings', component: () => import('../views/admin/Settings.vue'), meta: { title: '系统设置', adminModule: 'setting' } },
       { path: 'backups', component: () => import('../views/admin/Backups.vue'), meta: { title: '备份与恢复', adminModule: 'setting' } },
       { path: 'notify-templates', component: () => import('../views/admin/NotifyTemplates.vue'), meta: { title: '通知模板', adminModule: 'setting' } },
-      { path: 'admins', component: () => import('../views/admin/Admins.vue'), meta: { title: '管理员', adminModule: 'admin_account' } }
+      { path: 'admins', component: () => import('../views/admin/Admins.vue'), meta: { title: '管理员', adminModule: 'admin_account' } },
+      // 平台管理员账号设置：改密（生产环境用默认口令登录会被强制跳到这里）
+      { path: 'account', component: () => import('../views/admin/Account.vue'), meta: { title: '账号设置' } }
     ]
   },
   { path: '/:pathMatch(.*)*', redirect: '/login' }
@@ -120,6 +122,12 @@ router.beforeEach(async (to) => {
     } catch {
       return '/login'
     }
+  }
+  // 强制改密：生产环境平台超管仍用内置默认口令时，改密完成前只能待在账号设置页
+  const forcedPath = mustChangeRedirect(to.path)
+  if (forcedPath) {
+    ElMessage.warning(i18n.global.t('security.mustChangePassword'))
+    return forcedPath
   }
   const role = to.matched.find((item) => item.meta.role)?.meta.role
   if (role && auth.user?.role !== role) return homePath()

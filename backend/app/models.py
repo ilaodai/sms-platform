@@ -353,14 +353,23 @@ class OptOut(Base):
 
 
 class ApiKey(Base):
-    """企业开放接口密钥"""
+    """企业开放接口密钥
+
+    明文密钥（X-Api-Key）只在创建 / 重置时返回一次，库里只保存 sha256 摘要与前缀：
+    - key_hash：明文密钥的 sha256 十六进制摘要，鉴权时按摘要查询；对应列名沿用历史的
+      access_key（避免存量库改列名与数据搬迁），列宽已扩展到 64；
+    - key_prefix：明文前 8 位，仅用于界面展示，便于用户核对是哪一把密钥；
+    - secret_key：仅用于平台向企业投递 Webhook 时的 HMAC 签名，需要原文计算签名，
+      因此保留原值，但接口只在创建 / 重置时返回一次，之后只给脱敏值。
+    """
 
     __tablename__ = "api_keys"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     enterprise_id: Mapped[int] = mapped_column(ForeignKey("enterprises.id"), index=True)
     name: Mapped[str] = mapped_column(String(50))
-    access_key: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    key_hash: Mapped[str] = mapped_column("access_key", String(64), unique=True, index=True)
+    key_prefix: Mapped[str] = mapped_column(String(16), default="")
     secret_key: Mapped[str] = mapped_column(String(80))
     ip_whitelist: Mapped[str] = mapped_column(String(300), default="")
     webhook_url: Mapped[str] = mapped_column(String(300), default="")

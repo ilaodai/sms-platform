@@ -1,6 +1,11 @@
-"""异步导出：后台线程生成 Excel，完成后写站内消息。"""
+"""异步导出：后台线程生成 Excel，完成后写站内消息。
+
+文件统一走 app/services/storage.py 的存储抽象：local 模式落到
+backend/data/exports/（与历史行为一致），oss 模式上传到阿里云对象存储。
+"""
 
 import asyncio
+import io
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,7 +18,7 @@ from sqlalchemy import select
 from ..config import BASE_DIR
 from ..db import SessionLocal, now
 from ..models import ExportTask, Member, OperationLog, SmsMessage, Transaction
-from . import locks
+from . import locks, storage
 from .notifications import notify
 
 logger = logging.getLogger("sms.exports")
@@ -23,6 +28,12 @@ EXPORT_DIR.mkdir(parents=True, exist_ok=True)
 MAX_ROWS = 50000
 # 单个导出任务的构建锁：多 worker 时只允许一个进程构建同一个任务，避免重复生成/覆盖文件
 EXPORT_LOCK_TTL = 30
+
+
+def export_storage():
+    """每次调用都重新读 EXPORT_DIR / 存储配置：测试里 monkeypatch 模块变量后依然生效。"""
+    return storage.get_storage(EXPORT_DIR, storage.EXPORTS_NAMESPACE)
+
 
 # 表头样式：浅蓝底 + 加粗，导出与报表订阅附件共用
 HEADER_FILL = PatternFill("solid", fgColor="EAF3FF")
@@ -182,6 +193,11 @@ BUILDERS = {
 
 
 def build_file(db, task: ExportTask) -> tuple[Path, int]:
+    """生成 Excel 并写入存储，返回 (本地路径, 行数)。
+
+    local 模式下返回的文件真实存在（调用方据此下载）；oss 模式下文件已上传，
+    返回的路径只用于取文件名（即对象键），不代表本地有文件。
+    """
     headers, rows = BUILDERS.get(task.kind, _messages)(db, task)
     workbook = Workbook()
     sheet = workbook.active
@@ -190,9 +206,12 @@ def build_file(db, task: ExportTask) -> tuple[Path, int]:
     for row in rows:
         sheet.append(row)
     apply_widths(sheet, len(headers))
-    path = EXPORT_DIR / f"{task.kind}-{task.id}-{int(now().timestamp())}.xlsx"
-    workbook.save(path)
-    return path, len(rows)
+    # 先在内存生成再交给存储层：OSS 模式不需要落本地临时文件
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    filename = f"{task.kind}-{task.id}-{int(now().timestamp())}.xlsx"
+    export_storage().save(filename, buffer.getvalue())
+    return EXPORT_DIR / filename, len(rows)
 
 
 class ExportWorker:

@@ -1,5 +1,8 @@
+import logging
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -7,10 +10,13 @@ from ..db import get_db
 from ..deps import get_enterprise_context, log
 from ..models import Enterprise, ExportTask, User
 from ..schemas import ExportIn
-from ..services.exports import EXPORT_DIR, KIND_LABELS
+from ..services import exports as export_service
+from ..services.exports import KIND_LABELS
+from ..services.storage import StorageError, StorageMissing
 from ..utils import paginate
 
 router = APIRouter(prefix="/api/console", tags=["企业-导出中心"])
+logger = logging.getLogger("sms.exports.http")
 
 MEDIA_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -76,11 +82,21 @@ def download_export(
         raise HTTPException(status_code=404, detail="导出任务不存在")
     if task.status != "done" or not task.filename:
         raise HTTPException(status_code=400, detail="文件尚未生成，请稍后刷新")
-    path = EXPORT_DIR / task.filename
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="导出文件已过期，请重新生成")
+    try:
+        data = export_service.export_storage().load(task.filename)
+    except StorageMissing:
+        raise HTTPException(status_code=404, detail="导出文件已过期，请重新生成") from None
+    except StorageError as exc:
+        # 存储层细节（桶名、内网域名等）只写日志，不回显给前端
+        logger.error("导出文件读取失败：task_id=%s key=%s", task_id, task.filename, exc_info=exc)
+        raise HTTPException(status_code=500, detail="导出文件读取失败，请稍后重试") from exc
     label = KIND_LABELS.get(task.kind, "导出数据")
-    return FileResponse(path, media_type=MEDIA_XLSX, filename=f"{label}-{task.id}.xlsx")
+    filename = quote(f"{label}-{task.id}.xlsx")
+    return Response(
+        content=data,
+        media_type=MEDIA_XLSX,
+        headers={"Content-Disposition": f"attachment; filename*=utf-8''{filename}"},
+    )
 
 
 @router.delete("/exports/{task_id}")
@@ -94,9 +110,11 @@ def delete_export(
     if not task or task.enterprise_id != enterprise.id:
         raise HTTPException(status_code=404, detail="导出任务不存在")
     if task.filename:
-        path = EXPORT_DIR / task.filename
-        if path.exists():
-            path.unlink(missing_ok=True)
+        try:
+            export_service.export_storage().delete(task.filename)
+        except StorageError as exc:
+            # 存储层删除失败不阻断任务记录清理，仅记录日志由运维跟进
+            log(db, user, "删除导出文件失败", detail=str(exc)[:180], enterprise_id=enterprise.id)
     db.delete(task)
     log(db, user, "删除导出任务", detail=KIND_LABELS.get(task.kind, task.kind), enterprise_id=enterprise.id)
     db.commit()

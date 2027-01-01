@@ -289,14 +289,24 @@ def opt_out_dict(item: OptOut) -> dict:
     }
 
 
-def api_key_dict(item: ApiKey, include_secret: bool = False) -> dict:
-    """密钥序列化：默认仅返回脱敏 secret，避免列表接口泄露明文。"""
+def api_key_dict(
+    item: ApiKey, include_secret: bool = False, plain_access_key: str | None = None
+) -> dict:
+    """密钥序列化。
+
+    明文密钥只在创建 / 重置时由调用方通过 plain_access_key 传入一次，其余场景只回
+    「前缀 + 已隐藏」，库里也只有 sha256 摘要；secret 默认脱敏，避免列表接口泄露明文。
+    """
     secret = item.secret_key or ""
     secret_masked = f"{secret[:3]}****{secret[-4:]}" if len(secret) > 7 else "****"
+    prefix = item.key_prefix or ""
+    masked_access = f"{prefix}****（已隐藏）" if prefix else "****（已隐藏）"
     return {
         "id": item.id,
         "name": item.name,
-        "access_key": item.access_key,
+        "access_key": plain_access_key or masked_access,
+        "access_key_masked": masked_access,
+        "key_prefix": prefix,
         "secret_key": secret if include_secret else secret_masked,
         "secret_masked": secret_masked,
         "ip_whitelist": item.ip_whitelist,

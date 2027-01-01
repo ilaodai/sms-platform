@@ -8,6 +8,7 @@ from ..db import get_db, now
 from ..deps import get_enterprise_context, log
 from ..models import ApiCallLog, ApiKey, Enterprise, User
 from ..schemas import ApiKeyIn, ApiKeyUpdateIn
+from ..security import api_key_prefix, hash_api_key
 from ..serializers import api_key_dict
 from ..services.webhook import send_webhook
 
@@ -207,7 +208,8 @@ def api_docs(
         "base_url": base_url,
         "auth": {
             "header": "X-Api-Key",
-            "example": sample_key.access_key if sample_key else PLACEHOLDER_ACCESS_KEY,
+            # 明文密钥不再落库，文档示例只能给「前缀 + 掩码」，用户需替换为创建时保存的完整密钥
+            "example": f"{sample_key.key_prefix}********" if sample_key and sample_key.key_prefix else PLACEHOLDER_ACCESS_KEY,
             "is_placeholder": sample_key is None,
             "key_name": sample_key.name if sample_key else "",
             "ip_whitelist": sample_key.ip_whitelist if sample_key else "",
@@ -274,7 +276,9 @@ def create_api_key(
     item = ApiKey(
         enterprise_id=enterprise.id,
         name=name,
-        access_key=access_key,
+        # 明文只返回一次给用户，库里只留 sha256 摘要与展示前缀
+        key_hash=hash_api_key(access_key),
+        key_prefix=api_key_prefix(access_key),
         secret_key=secret_key,
         ip_whitelist=payload.ip_whitelist.strip()[:300],
         webhook_url=payload.webhook_url.strip()[:300],
@@ -284,7 +288,7 @@ def create_api_key(
     db.add(item)
     log(db, user, "创建开放接口密钥", target=name, enterprise_id=enterprise.id)
     db.commit()
-    return api_key_dict(item, include_secret=True)
+    return api_key_dict(item, include_secret=True, plain_access_key=access_key)
 
 
 @router.put("/api-keys/{key_id}")
@@ -327,10 +331,13 @@ def reset_api_key(
     item = db.get(ApiKey, key_id)
     if not item or item.enterprise_id != enterprise.id:
         raise HTTPException(status_code=404, detail="密钥不存在")
-    item.access_key, item.secret_key = _new_credentials()
+    access_key, secret_key = _new_credentials()
+    item.key_hash = hash_api_key(access_key)
+    item.key_prefix = api_key_prefix(access_key)
+    item.secret_key = secret_key
     log(db, user, "重置开放接口密钥", target=item.name, enterprise_id=enterprise.id)
     db.commit()
-    return api_key_dict(item, include_secret=True)
+    return api_key_dict(item, include_secret=True, plain_access_key=access_key)
 
 
 @router.post("/api-keys/{key_id}/test-webhook")

@@ -1,14 +1,16 @@
 """素材库接口：文案片段、链接与图片的统一维护，供群发内容快速插入。
 
-图片存放在 backend/data/materials/{enterprise_id}/ 下，数据库只保存相对路径，
-读取时按 enterprise_id 归属校验并限制在素材目录内，避免路径穿越。
+图片统一走 app/services/storage.py 的存储抽象：local 模式落在
+backend/data/materials/{enterprise_id}/ 下，oss 模式写到阿里云对象存储；
+数据库只保存相对 key，读取时按 enterprise_id 归属校验，避免越权与路径穿越。
 """
 
+import logging
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -17,9 +19,11 @@ from ..db import get_db, now
 from ..deps import get_enterprise_context, log
 from ..models import Enterprise, Material, User
 from ..schemas import MaterialIn
+from ..services import storage
 from ..utils import paginate
 
 router = APIRouter(prefix="/api/console", tags=["企业-素材库"])
+logger = logging.getLogger("sms.materials")
 
 MATERIAL_DIR = BASE_DIR / "data" / "materials"
 # 图片素材体积上限：5MB，超出直接拒绝，避免占用磁盘与内存
@@ -55,6 +59,11 @@ def detect_image_ext(data: bytes) -> str:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
     return ""
+
+
+def material_storage():
+    """每次调用都按当前配置构造存储，便于运行期切换与测试覆盖。"""
+    return storage.get_storage(MATERIAL_DIR, storage.MATERIALS_NAMESPACE)
 
 
 def material_dict(item: Material) -> dict:
@@ -193,18 +202,17 @@ async def create_image_material(
     if real_ext != ext:
         raise HTTPException(status_code=400, detail="文件内容与扩展名不符，请重新选择正确的图片")
 
-    # 企业目录隔离：同一企业的图片统一落在 data/materials/{enterprise_id}/ 下
-    folder = MATERIAL_DIR / str(enterprise.id)
-    folder.mkdir(parents=True, exist_ok=True)
+    # 企业目录隔离：key 统一以 enterprise_id 开头，local 模式即 data/materials/{id}/ 目录
     stored = f"{uuid.uuid4().hex}.{ext}"
-    (folder / stored).write_bytes(data)
+    key = f"{enterprise.id}/{stored}"
+    material_storage().save(key, data)
 
     display_name = (name or Path(filename).stem or "图片素材").strip()[:60]
     item = Material(
         enterprise_id=enterprise.id,
         type="image",
         name=display_name,
-        content=f"{enterprise.id}/{stored}",
+        content=key,
         size_bytes=len(data),
         created_by=user.username,
     )
@@ -231,13 +239,17 @@ def get_material_file(
     item = _get_material(db, enterprise.id, material_id)
     if item.type != "image":
         raise HTTPException(status_code=404, detail="素材不是图片")
-    # 相对路径拼接后必须落在素材根目录内，防止 ../ 之类的路径穿越
-    root = MATERIAL_DIR.resolve()
-    path = (MATERIAL_DIR / item.content).resolve()
-    if not path.is_relative_to(root) or not path.is_file():
-        raise HTTPException(status_code=404, detail="图片文件不存在")
-    media_type = MEDIA_BY_EXT.get(path.suffix.lower().lstrip("."), "application/octet-stream")
-    return FileResponse(path, media_type=media_type)
+    # key 由服务端生成（{enterprise_id}/{uuid}.{ext}），存储层仍会拦截越界路径
+    try:
+        data = material_storage().load(item.content or "")
+    except storage.StorageMissing:
+        raise HTTPException(status_code=404, detail="图片文件不存在") from None
+    except storage.StorageError as exc:
+        # 存储层细节（桶名、内网域名等）只写日志，不回显给前端
+        logger.error("素材图片读取失败：material_id=%s key=%s", material_id, item.content, exc_info=exc)
+        raise HTTPException(status_code=500, detail="图片读取失败，请稍后重试") from exc
+    media_type = MEDIA_BY_EXT.get(Path(item.content).suffix.lower().lstrip("."), "application/octet-stream")
+    return Response(content=data, media_type=media_type)
 
 
 @router.put("/materials/{material_id}")

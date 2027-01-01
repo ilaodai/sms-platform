@@ -138,6 +138,8 @@ COLUMN_PATCHES = {
     "api_keys": [
         ("webhook_url", "VARCHAR(300) DEFAULT '' NOT NULL"),
         ("daily_quota", "INTEGER DEFAULT 0 NOT NULL"),
+        # 与 alembic 0017 保持一致：密钥只存 sha256 摘要（沿用 access_key 列）与展示前缀
+        ("key_prefix", "VARCHAR(16) DEFAULT '' NOT NULL"),
     ],
     "sms_messages": [
         ("next_retry_at", "DATETIME"),

@@ -27,24 +27,37 @@ from ..security import (
     verify_password,
 )
 from ..serializers import enterprise_dict, user_dict
+from ..seed import DEFAULT_ADMIN_PASSWORD as seed_default_admin_password
 from ..services import login_audit, totp
 from ..services.captcha import create_captcha, verify_captcha
 from ..services.settings import default_price_cent, get_setting, int_setting
+from .. import config as app_config
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
 logger = logging.getLogger("sms.auth")
 
+# ---- 账号维度风控：同一账号连续密码错误 5 次锁定 15 分钟 ----
 MAX_LOGIN_FAIL = 5
 LOCK_MINUTES = 15
 
-# 登录防爆破：按 IP 的 60 秒滑动窗口
-LOGIN_WINDOW_SECONDS = 60
-LOGIN_MAX_ATTEMPTS = 20
-LOGIN_MAX_FAILS = 5
+# ---- IP 维度风控：三层滑动窗口，任一命中即返回 429 ----
+# 1) 60 秒内同一 IP 的登录尝试次数上限（挡高频爆破）
+IP_ATTEMPT_WINDOW_SECONDS = 60
+IP_MAX_ATTEMPTS = 20
+# 2) 60 秒内同一 IP 的失败次数上限（挡连续试错）
+IP_FAIL_SHORT_WINDOW_SECONDS = 60
+IP_MAX_FAILS_SHORT = 5
+# 3) 10 分钟内同一 IP 的累计失败次数上限（挡「每分钟只试错几次」的低速慢速爆破）
+IP_FAIL_WINDOW_SECONDS = 10 * 60
+IP_MAX_FAILS = 20
 
 _login_lock = threading.Lock()
 _login_attempts: dict[str, deque[float]] = defaultdict(deque)
 _login_fails: dict[str, deque[float]] = defaultdict(deque)
+
+# 内置默认口令（与 seed 里 admin 账号的初始口令同一来源）：生产环境仍在使用时，
+# 登录响应会带上 must_change_password 强制改密
+DEFAULT_ADMIN_PASSWORD = seed_default_admin_password
 
 
 def client_ip(request: Request) -> str:
@@ -54,26 +67,39 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
-def _prune_window(bucket: deque[float], current: float) -> None:
-    while bucket and current - bucket[0] > LOGIN_WINDOW_SECONDS:
+def _clock() -> float:
+    """限流用的单调时钟（单独抽出便于测试模拟长时间窗口）。"""
+    return time.monotonic()
+
+
+def _prune_window(bucket: deque[float], current: float, window: float) -> None:
+    while bucket and current - bucket[0] > window:
         bucket.popleft()
 
 
+def _count_recent(bucket: deque[float], current: float, window: float) -> int:
+    """窗口内的事件数（bucket 按时间升序，从尾部往前数即可）。"""
+    return sum(1 for stamp in reversed(bucket) if current - stamp <= window)
+
+
 def _check_login_rate(ip: str) -> None:
-    """滑动窗口限流：同一 IP 每分钟最多 20 次尝试，失败满 5 次即返回 429。"""
+    """IP 维度滑动窗口限流：尝试过密、短时连续失败、10 分钟累计失败过多都返回 429。"""
     if not ip:
         return
-    current = time.monotonic()
+    current = _clock()
     with _login_lock:
-        for store in (_login_attempts, _login_fails):
-            _prune_window(store[ip], current)
+        _prune_window(_login_attempts[ip], current, IP_ATTEMPT_WINDOW_SECONDS)
+        # 失败记录保留最长窗口，短窗口计数从同一份数据里筛
+        _prune_window(_login_fails[ip], current, IP_FAIL_WINDOW_SECONDS)
         # 清理窗口过期后的空记录，避免长期占用内存
         for store in (_login_attempts, _login_fails):
             for key in [k for k, v in store.items() if not v]:
                 del store[key]
         blocked = (
-            len(_login_attempts[ip]) >= LOGIN_MAX_ATTEMPTS
-            or len(_login_fails[ip]) >= LOGIN_MAX_FAILS
+            len(_login_attempts[ip]) >= IP_MAX_ATTEMPTS
+            or _count_recent(_login_fails[ip], current, IP_FAIL_SHORT_WINDOW_SECONDS)
+            >= IP_MAX_FAILS_SHORT
+            or len(_login_fails[ip]) >= IP_MAX_FAILS
         )
         if not blocked:
             _login_attempts[ip].append(current)
@@ -84,10 +110,23 @@ def _check_login_rate(ip: str) -> None:
 def _record_login_failure(ip: str) -> None:
     if not ip:
         return
-    current = time.monotonic()
+    current = _clock()
     with _login_lock:
-        _prune_window(_login_fails[ip], current)
+        _prune_window(_login_fails[ip], current, IP_FAIL_WINDOW_SECONDS)
         _login_fails[ip].append(current)
+
+
+def must_change_password(user: User) -> bool:
+    """生产环境下平台超管仍使用内置默认口令时返回 True。
+
+    只针对 role=admin 且 admin_role=owner 的平台超管；企业演示账号（demo/demo123 等）
+    不受影响，演示流程保持可复现。
+    """
+    if not app_config.IS_PRODUCTION:
+        return False
+    if user.role != "admin" or admin_role_of(user) != "owner":
+        return False
+    return verify_password(DEFAULT_ADMIN_PASSWORD, user.password_hash)
 
 
 @router.get("/captcha")
@@ -102,13 +141,20 @@ def _user_agent(request: Request) -> str:
 
 
 def _login_response(user: User, enterprise: Enterprise | None) -> dict:
-    """登录成功响应：账号密码直登与 TOTP 第二步共用，保证前端处理完全一致。"""
-    return {
+    """登录成功响应：账号密码直登与 TOTP 第二步共用，保证前端处理完全一致。
+
+    生产环境下平台超管仍在用内置默认口令时，额外返回 must_change_password=true，
+    前端会强制跳到「账号设置」改密，改完该字段自然消失。
+    """
+    data = {
         "token": create_token(user.id, user.role, user.token_version or 0),
         "user": user_dict(user),
         "permissions": permissions_for(user),
         "enterprise": enterprise_dict(enterprise) if enterprise else None,
     }
+    if must_change_password(user):
+        data["must_change_password"] = True
+    return data
 
 
 def _block_error(db: Session, user: User) -> tuple[str, str] | None:
@@ -565,6 +611,9 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
                 SmsMessage.sent_at >= now().replace(hour=0, minute=0, second=0, microsecond=0),
             )
         )
+    # 刷新页面后仍能保持「强制改密」状态：前端据此继续锁死到账号设置页
+    if must_change_password(user):
+        data["must_change_password"] = True
     return data
 
 

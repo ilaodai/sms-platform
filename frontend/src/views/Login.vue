@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import http from '../api'
-import { login, loginTotp, homePath } from '../stores/auth'
+import { login, loginTotp, homePath, mustChangePath, auth } from '../stores/auth'
 import HeaderActions from '../components/HeaderActions.vue'
 
 const router = useRouter()
@@ -93,6 +93,12 @@ function fill(account) {
 // 登录成功的收尾：普通登录与二次验证登录共用，避免两套逻辑
 function finishLogin(data) {
   ElMessage.success(t('login.welcome', { name: data.user?.name || data.user?.username }))
+  // 生产环境平台超管仍用内置默认口令：直接送去账号设置页改密（其他页面由路由守卫拦住）
+  if (auth.mustChangePassword) {
+    ElMessage.warning(t('security.mustChangePassword'))
+    router.replace(mustChangePath())
+    return
+  }
   const redirect = route.query.redirect
   router.replace(redirect ? decodeURIComponent(redirect) : homePath())
 }

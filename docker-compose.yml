@@ -10,9 +10,15 @@
 #
 # 说明：
 #   - 默认 SQLite，库文件落在 ./backend/data/sms.db，与容器内 /app/backend/data/sms.db 对应；
-#   - env_file 注入 .env 中的全部变量（DATABASE_URL / SECRET_KEY / TOKEN_EXPIRE_HOURS / APP_NAME），
-#     app/config.py 只认这几个，写别的变量不会生效；
-#   - 可选：--profile proxy 起 nginx 反代，--profile mysql 起 MySQL 8（切换 DATABASE_URL 即可）。
+#   - 启动即自动迁移：镜像入口 deploy/entrypoint.sh 先执行 `python -m app.migrate`
+#     （全新空库/存量无版本表 -> init_db + alembic stamp head；版本落后 -> alembic upgrade head），
+#     迁移失败会直接非零退出，不会带着不一致的表结构启动，详见 backend/app/migrate.py；
+#   - env_file 注入 .env 中的全部变量（DATABASE_URL / SECRET_KEY / TOKEN_EXPIRE_HOURS / APP_NAME 等），
+#     app/config.py 只认其中若干项，写别的变量不会生效；
+#   - 素材图片与导出文件默认写本地卷（./backend/data），生产建议在 .env 里设
+#     STORAGE_BACKEND=oss + OSS_* 变量改存阿里云 OSS，重新部署不丢文件；
+#   - 可选：--profile proxy 起 nginx 反代，--profile mysql 起 MySQL 8，
+#     --profile postgres 起 PostgreSQL 16（切换 DATABASE_URL 即可）。
 # =============================================================================
 services:
   api:
@@ -35,8 +41,8 @@ services:
       DATABASE_URL: ${DATABASE_URL:-sqlite:////app/backend/data/sms.db}
       # 多 worker / 多实例：调度器、导出队列、验证码、启动补列已做跨进程互斥
       # （service_locks / captcha_codes 表），可安全设置 2 个以上进程。
-      # 需同时把 Dockerfile 的 CMD 改为 --workers 2，或在本服务加：
-      #   command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+      # 需同时在 deploy/entrypoint.sh 的 uvicorn 命令上追加 --workers 2，或在本服务加：
+      #   entrypoint: ["/bin/bash", "-c", "python -m app.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2"]
       # SQLite 下多 worker 写并发能力有限，建议切换 DATABASE_URL 到 PostgreSQL。
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
     volumes:

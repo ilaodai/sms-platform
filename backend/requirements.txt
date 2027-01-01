@@ -15,3 +15,6 @@ pyotp>=2.9
 # PostgreSQL 驱动（可选，仅在 DATABASE_URL=postgresql+psycopg://... 时需要）：
 # 选 psycopg3 的 binary 包，自带 libpq、无需本机编译，比 psycopg2-binary 更容易安装
 psycopg[binary]>=3.1
+# 对象存储（可选，仅在 STORAGE_BACKEND=oss 时需要）：
+# app/services/storage.py 内部延迟 import，local 模式不会加载；不装则 oss 模式启动即报中文错误
+oss2>=2.18

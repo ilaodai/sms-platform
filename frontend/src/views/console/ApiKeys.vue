@@ -19,12 +19,15 @@ const logTotal = ref(0)
 const endpoint = computed(() => `${location.origin}/api/open/v1`)
 const enabledCount = computed(() => rows.value.filter((i) => i.status === 'enabled').length)
 
-const sample = computed(
-  () => `curl -X POST ${endpoint.value}/send \\
+const sample = computed(() => {
+  // 明文密钥不再落库，示例只能用前缀提示用户替换成创建时保存的完整密钥
+  const prefix = rows.value[0]?.key_prefix
+  const sampleKey = prefix ? `${prefix}********` : 'ak_xxxxxxxx'
+  return `curl -X POST ${endpoint.value}/send \\
   -H "Content-Type: application/json" \\
-  -H "X-Api-Key: ${rows.value[0]?.access_key || 'ak_xxxxxxxx'}" \\
+  -H "X-Api-Key: ${sampleKey}" \\
   -d '{"content":"尊敬的会员，您的积分即将到账。","phones":["13800001111"]}'`
-)
+})
 
 async function load() {
   loading.value = true
@@ -182,8 +185,9 @@ onMounted(() => {
         <el-table-column prop="name" :label="t('console.apiKeys.colName')" min-width="140" />
         <el-table-column label="Access Key" min-width="220">
           <template #default="{ row }">
-            <span class="mono">{{ row.access_key }}</span>
-            <el-button link type="primary" style="margin-left: 6px" @click="copy(row.access_key)">{{ t('common.copy') }}</el-button>
+            <!-- 明文密钥只在创建 / 重置时展示一次，列表里只显示前缀 + 已隐藏 -->
+            <span class="mono">{{ row.key_prefix }}********</span>
+            <el-tag size="small" type="info" effect="plain" style="margin-left: 6px">已隐藏</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="Secret Key" min-width="200">

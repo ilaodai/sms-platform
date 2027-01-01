@@ -30,6 +30,20 @@ def verify_password(password: str, hashed: str) -> bool:
     return hmac.compare_digest(calc, digest)
 
 
+# 开放接口密钥（X-Api-Key）只哈希存储：前缀长度 8，用于界面展示与人工核对
+API_KEY_PREFIX_LENGTH = 8
+
+
+def hash_api_key(raw: str) -> str:
+    """开放接口密钥的落库摘要（sha256 十六进制）：明文绝不落库，也不可反推。"""
+    return hashlib.sha256((raw or "").strip().encode("utf-8")).hexdigest()
+
+
+def api_key_prefix(raw: str) -> str:
+    """明文前 8 位作为展示前缀（不足 8 位时原样返回）。"""
+    return (raw or "").strip()[:API_KEY_PREFIX_LENGTH]
+
+
 # 常见弱口令黑名单：用户自助设置密码（注册、改密、新建子账号/管理员）时直接拒绝。
 # 只作用于接口层的校验函数，种子数据与测试夹具直接写库不受影响。
 WEAK_PASSWORDS = frozenset(

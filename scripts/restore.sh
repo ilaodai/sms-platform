@@ -10,8 +10,8 @@
 #      并清掉旧的 -wal/-shm，避免恢复后残留旧 WAL 造成数据回滚。
 #
 # 用法：
-#   scripts/restore.sh                                  # 取 BACKUP_DIR 下最新的 sms_*.db
-#   scripts/restore.sh backup/sms_20261229_101500.db    # 指定备份文件
+#   scripts/restore.sh                                  # 取 BACKUP_DIR 下最新的 sms_*.db(.gz)
+#   scripts/restore.sh backup/sms_20261229_101500.db    # 指定备份文件（.db.gz 同样支持）
 #   scripts/restore.sh --dry-run backup/sms_xxx.db      # 只校验并打印计划，不改动任何文件
 #   SQLITE_PATH=/tmp/t/sms.db scripts/restore.sh backup/sms_xxx.db   # 恢复到其它路径（演练用）
 #
@@ -75,11 +75,11 @@ fi
 
 TARGET_DB="${SQLITE_PATH:-$(resolve_sqlite_path "$DB_URL")}"
 
-# 未指定备份文件时，取备份目录里最新的 sms_*.db
+# 未指定备份文件时，取备份目录里最新的 sms_*.db 或 sms_*.db.gz
 if [ -z "$BACKUP_FILE" ]; then
-  BACKUP_FILE="$(ls -1t "$BACKUP_DIR"/sms_*.db 2>/dev/null | head -1 || true)"
+  BACKUP_FILE="$(ls -1t "$BACKUP_DIR"/sms_*.db "$BACKUP_DIR"/sms_*.db.gz 2>/dev/null | head -1 || true)"
   if [ -z "$BACKUP_FILE" ]; then
-    echo "错误：未在 $BACKUP_DIR 找到 sms_*.db，请显式传入备份文件路径" >&2
+    echo "错误：未在 $BACKUP_DIR 找到 sms_*.db(.gz)，请显式传入备份文件路径" >&2
     exit 1
   fi
   echo "未指定备份文件，自动选用最新：$BACKUP_FILE"
@@ -98,6 +98,30 @@ if ! command -v sqlite3 >/dev/null 2>&1; then
   exit 1
 fi
 
+# 备份原始文件名（.db.gz 解压后 BACKUP_FILE 会指向临时文件，展示与取时间戳都用它）
+RAW_BACKUP_FILE="$BACKUP_FILE"
+TMP_RESTORE=""
+# 新版 scripts/backup.sh 产出 .db.gz，这里解压到临时文件后走同一套校验/恢复流程
+case "$BACKUP_FILE" in
+  *.gz)
+    if ! command -v gunzip >/dev/null 2>&1; then
+      echo "错误：备份文件是 gzip 压缩包，但未找到 gunzip 命令" >&2
+      exit 1
+    fi
+    TMP_RESTORE_BACKUP="$(mktemp "${TMPDIR:-/tmp}/sms-restore-XXXXXX.db")"
+    gunzip -c "$RAW_BACKUP_FILE" > "$TMP_RESTORE_BACKUP"
+    BACKUP_FILE="$TMP_RESTORE_BACKUP"
+    echo "已解压压缩备份：$RAW_BACKUP_FILE"
+    ;;
+esac
+
+cleanup_tmp() {
+  [ -n "${TMP_RESTORE_BACKUP:-}" ] && rm -f "$TMP_RESTORE_BACKUP"
+  [ -n "${TMP_RESTORE:-}" ] && rm -f "$TMP_RESTORE"
+  return 0
+}
+trap cleanup_tmp EXIT
+
 CHECK="$(sqlite3 "$BACKUP_FILE" "pragma quick_check;" 2>/dev/null | head -1 || true)"
 if [ "$CHECK" != "ok" ]; then
   echo "错误：备份文件无法通过 SQLite 完整性校验（quick_check=${CHECK:-打不开}）：$BACKUP_FILE" >&2
@@ -111,9 +135,9 @@ echo "恢复目标库：$TARGET_DB"
 
 # 同名时间戳的导出文件包（backup.sh 生成），存在则一并恢复。
 # 优先在备份文件所在目录找，其次再找 BACKUP_DIR（支持跨目录指定备份文件）。
-STAMP_OF_BACKUP="$(basename "$BACKUP_FILE" | sed -n 's/^sms_\(.*\)\.db$/\1/p')"
+STAMP_OF_BACKUP="$(basename "$RAW_BACKUP_FILE" | sed -n -e 's/^sms_\(.*\)\.db\.gz$/\1/p' -e 's/^sms_\(.*\)\.db$/\1/p')"
 EXPORTS_TAR=""
-for cand in "$(dirname "$BACKUP_FILE")/exports_${STAMP_OF_BACKUP}.tar.gz" "$BACKUP_DIR/exports_${STAMP_OF_BACKUP}.tar.gz"; do
+for cand in "$(dirname "$RAW_BACKUP_FILE")/exports_${STAMP_OF_BACKUP}.tar.gz" "$BACKUP_DIR/exports_${STAMP_OF_BACKUP}.tar.gz"; do
   if [ -n "$STAMP_OF_BACKUP" ] && [ -f "$cand" ]; then
     EXPORTS_TAR="$cand"
     break
@@ -125,7 +149,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
 
 [dry-run] 计划如下，未改动任何文件：
   1) 预备份当前库 -> ${BACKUP_DIR}/pre-restore_<时间戳>.db（若目标库存在）
-  2) 用 ${BACKUP_FILE} 覆盖 ${TARGET_DB}
+  2) 用 ${RAW_BACKUP_FILE} 覆盖 ${TARGET_DB}
   3) 清理 ${TARGET_DB}-wal / ${TARGET_DB}-shm
   4) 导出文件：${EXPORTS_TAR:-无（同一时间戳的 exports_*.tar.gz 不存在，将跳过）}
 EOF
@@ -134,7 +158,7 @@ fi
 
 echo
 echo "即将用备份覆盖目标库，此操作不可逆。"
-echo "  备份文件：$BACKUP_FILE"
+echo "  备份文件：$RAW_BACKUP_FILE"
 echo "  目标库  ：$TARGET_DB"
 printf "确认请输入 yes 回车（其它任何输入都会取消）："
 read -r ANSWER
@@ -154,7 +178,6 @@ fi
 # 先恢复到临时文件，校验通过后再整体替换，避免中途失败留下半个库
 mkdir -p "$(dirname "$TARGET_DB")"
 TMP_RESTORE="${TARGET_DB}.restore.$$"
-trap 'rm -f "$TMP_RESTORE"' EXIT
 sqlite3 "$BACKUP_FILE" ".backup '$TMP_RESTORE'"
 RESTORED_CHECK="$(sqlite3 "$TMP_RESTORE" "pragma quick_check;" | head -1)"
 if [ "$RESTORED_CHECK" != "ok" ]; then
@@ -162,6 +185,10 @@ if [ "$RESTORED_CHECK" != "ok" ]; then
   exit 1
 fi
 mv -f "$TMP_RESTORE" "$TARGET_DB"
+TMP_RESTORE=""
+# 解压出来的临时备份文件用完即删，随后取消退出清理钩子
+rm -f "${TMP_RESTORE_BACKUP:-}"
+TMP_RESTORE_BACKUP=""
 trap - EXIT
 # 旧 WAL/SHM 属于被替换掉的旧库，必须删除，否则可能被回放到新库
 rm -f "${TARGET_DB}-wal" "${TARGET_DB}-shm"
